@@ -70,12 +70,14 @@ const SkMap = (() => {
     return null;
   };
   let PFX = null;
+  const MORE = new Map();                          // map/dxcc_more.js: a prefix → its label's
   const AREA = new Map();                          // a DXCC's area in square degrees of a plain latitude × longitude grid
   function locate(call) {
     if (typeof DXCC_PREFIX_LABELS === 'undefined') return null;
     if (!PFX) {
       PFX = {};
       for (const [la, lo, p, area, name] of DXCC_PREFIX_LABELS) if (!PFX[p]) { PFX[p] = { lat: la / 100, lon: lo / 100, name, prefix: p }; AREA.set(p, area / 100); }
+      for (const [p, l] of Object.entries(typeof DXCC_MORE !== 'undefined' ? DXCC_MORE : {})) for (const x of l.split(' ')) MORE.set(x, p);
     }
     // a portable call's country is its shorter part — 9A/OK1XYZ and OK1XYZ/9A are
     // Croatia (Dan, 2026-11-27); a call alone is itself. What only says how it is
@@ -107,7 +109,11 @@ const SkMap = (() => {
     const via = labelOf(canon), own = labelOf(norm);
     if (own && own !== via && (!via || own.prefix.length >= via.prefix.length) &&
         !(own.prefix === 'KG4' && !/^KG4[A-Z]{2}$/.test(norm))) return own;
-    return via || labelOf(base);
+    return via || labelOf(base) || moreOf(norm);
+  }
+  function moreOf(c) {                             // the prefixes those two files lack (9W, BX, ZM, 4K …)
+    for (let n = Math.min(6, c.length); n; n--) if (MORE.has(c.slice(0, n))) return PFX[MORE.get(c.slice(0, n))] || null;
+    return null;
   }
   // A station's own locator, when its message names one — JS8 "@HB EM24", "CQ CQ
   // EM24", "GRID EM24AB" (the frame's sender is the spot's call); FT8 / FT4 "CQ

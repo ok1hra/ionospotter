@@ -205,8 +205,8 @@ file's calls in its fragment), never a file of its own.
 
 `src/headless/dxcc.c` is `SkMap.locate` (`web/map.js`) in C — equal on
 all of MASTER.SCP — over the page's own map data from the web GResource
-(`map50.js`'s `DXCC_PREFIX_LABELS` and IP-rotator's
-`dxcc_prefix_aliases.js`). The bad-calls filter, the spot database's
+(`map50.js`'s `DXCC_PREFIX_LABELS`, IP-rotator's
+`dxcc_prefix_aliases.js` and our own `dxcc_more.js`). The bad-calls filter, the spot database's
 continents (`calls.cont`) and the band's conditions (the distance) take a
 call's DXCC from it, the map and the DX cluster from map.js: **the two are
 changed together.**
@@ -239,6 +239,13 @@ changed together.**
   unreachable (KH6 → USA, FG → France, VK9N → Australia, 4O → Serbia …).
   The vendored alias file stays unchanged; a new special case in it needs
   its line in dxcc.c too.
+- **Prefixes those two files lack are in `web/map/dxcc_more.js`**, ours
+  (2027-01-01, Dan: 9W, BX, ZM, 4K — then all of them: C4, UN–UQ, 9Z, ZR,
+  3W, SW, China's 3H–3U …; 138 of MASTER.SCP's 50 024 calls had no country).
+  It is asked last, only for what the two give nothing, so a line there
+  never changes a plain call that has a country (a portable one goes by its
+  part: OK1HRA/4K is Azerbaijan now). Checked against AD1C's cty.dat
+  of 2026-12-31, which is not shipped. Tuvalu (T2) has its label there.
 - `LOCATE_REV` (dxcc.c) is part of the data's signature
   (`skim_hd_dxcc_sig`): a change of locate's own logic gets a new one, and
   the spot database makes every call's continent again

@@ -14,6 +14,8 @@
  * alias's when it is not shorter, and the US territories go by their own
  * prefix (us_territory) — map.js's locate the same; a change to that logic
  * = a new LOCATE_REV (the spot database's continents are made again).
+ * Since 2027-01-01 a call those two files give nothing is looked up in our own
+ * web/map/dxcc_more.js (9W, BX, ZM, 4K …; Tuvalu's label).
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -25,13 +27,14 @@
 
 #define RES "/ionospotter/web/map/"
 #define RES_CONT "/ionospotter/web/cont.js"
-#define LOCATE_REV "locate 2027-01-01"   /* in the signature: this file's own logic */
+#define LOCATE_REV "locate 2027-01-01 more"   /* in the signature: this file's own logic */
 
 typedef struct { char *prefix, *name, *also; double lat, lon; } Dxcc;
 
 static GHashTable *pfx;      /* prefix → Dxcc (the first label of a prefix) */
 static GHashTable *alias;    /* alias prefix → canonical prefix             */
 static guint alias_max;      /* the longest alias prefix                    */
+static GHashTable *more;     /* a prefix those two lack → its label's (dxcc_more.js) */
 static GPtrArray *order;     /* the Dxcc in the labels' order (skim_hd_dxcc_nth) */
 static GHashTable *cont;     /* DXCC prefix → its continent (cont.js's LIST) */
 static char *sig;            /* the data's SHA-256 (skim_hd_dxcc_sig)       */
@@ -55,8 +58,8 @@ static char *res_text(const char *file) {
   return s;
 }
 
-static void load_labels(void) {
-  char *js = res_text(RES "map50.js");
+/* the labels of one file: map50.js, and dxcc_more.js for those it lacks */
+static void load_labels(const char *js) {
   if (!js) { return; }
   const char *p = strstr(js, "DXCC_PREFIX_LABELS");
   const char *end = p ? strstr(p, "];") : NULL;
@@ -90,6 +93,33 @@ static void load_labels(void) {
     g_regex_unref(re);
     g_free(sect);
   }
+}
+
+/* dxcc_more.js: "  '9M6': '9W6 9W8'," inside DXCC_MORE = { … }, then its labels */
+static void load_more(void) {
+  char *js = res_text(RES "dxcc_more.js");
+  if (!js) { return; }
+  const char *p = strstr(js, "DXCC_MORE = {");
+  const char *end = p ? strstr(p, "};") : NULL;
+  if (p && end) {
+    char *sect = g_strndup(p, (gsize)(end - p));
+    GRegex *re = g_regex_new("^  '([^']+)': '([^']+)',$", G_REGEX_MULTILINE, 0, NULL);
+    GMatchInfo *mi = NULL;
+    g_regex_match(re, sect, 0, &mi);
+    while (g_match_info_matches(mi)) {
+      char *label = g_match_info_fetch(mi, 1), *list = g_match_info_fetch(mi, 2);
+      char **ps = g_strsplit(list, " ", -1);
+      for (char **q = ps; *q; q++) { g_hash_table_replace(more, g_strdup(*q), g_strdup(label)); }
+      g_strfreev(ps);
+      g_free(label);
+      g_free(list);
+      g_match_info_next(mi, NULL);
+    }
+    g_match_info_free(mi);
+    g_regex_unref(re);
+    g_free(sect);
+  }
+  load_labels(js);
   g_free(js);
 }
 
@@ -160,7 +190,11 @@ static gpointer load(gpointer unused) {
   alias = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
   cont = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
   sum = g_checksum_new(G_CHECKSUM_SHA256);
-  load_labels();
+  more = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+  char *js = res_text(RES "map50.js");
+  load_labels(js);
+  g_free(js);
+  load_more();
   load_aliases();
   load_cont();
   g_checksum_update(sum, (const guchar *)LOCATE_REV, -1);
@@ -281,6 +315,18 @@ static gboolean letters2_no_label(const char *x) {
   return g_ascii_isupper(x[0]) && g_ascii_isupper(x[1]) && !x[2] && !g_hash_table_contains(pfx, x);
 }
 
+/* a prefix map50.js and the aliases lack (9W, BX, ZM, 4K …): asked last, so
+ * nothing those two place can change by it */
+static const Dxcc *by_more(const char *s) {
+  for (guint n = MIN(6, (guint)strlen(s)); n >= 1; n--) {
+    char *head = g_strndup(s, n);
+    const char *label = g_hash_table_lookup(more, head);
+    g_free(head);
+    if (label) { return g_hash_table_lookup(pfx, label); }
+  }
+  return NULL;
+}
+
 /* one part's DXCC */
 static const Dxcc *part_land(const char *base) {
   /* normalize: A-Z, 0-9 and / only */
@@ -300,6 +346,7 @@ static const Dxcc *part_land(const char *base) {
       d = own;
     } else {
       d = via ? via : *base ? by_prefix(base) : NULL;
+      if (!d) { d = by_more(b->str); }
     }
     g_free(canon);
   }

@@ -489,7 +489,8 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   `web/map.js`). A portable call is its shorter part, leaving out the
   operating and area suffixes. The call's own label beats IP-rotator's
   alias. Change map.js and dxcc.c together; a change to the logic needs a
-  new `LOCATE_REV`. The vendored alias file stays as it is. Gate `dxcc`.
+  new `LOCATE_REV`. The vendored alias file stays as it is; a prefix it lacks
+  goes into `web/map/dxcc_more.js`. Gate `dxcc`.
   → docs/SPOTS.md ("A call's DXCC").
 - **Where each mode goes** (`[feed] telnet, rbn, pskreporter, wsprnet,
   archive, server, aprsis, sondehub, ohfd_org`; `SKIM_HD_TO_CAN` in

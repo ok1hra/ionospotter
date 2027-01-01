@@ -19,7 +19,7 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
 const win = { addEventListener() {} };
 const ctx = vm.createContext({ window: win, document: { documentElement: { dataset: {} } }, localStorage: { getItem: () => null, setItem() {} },
   SkTheme: { c: () => '', a: () => '', font: () => '' }, addEventListener() {}, Math, Map, Set, JSON, Number, String, Array, Object, Date, console });
-const src = ['map/map50.js', 'map/dxcc_prefix_aliases.js', 'map.js'].map((f) => fs.readFileSync(path.join(web, f), 'utf8'));
+const src = ['map/map50.js', 'map/dxcc_prefix_aliases.js', 'map/dxcc_more.js', 'map.js'].map((f) => fs.readFileSync(path.join(web, f), 'utf8'));
 // the aliases' file takes the window as its global
 const SkMap = vm.runInContext(`${src.join('\n')}\n;SkMap`, ctx);
 

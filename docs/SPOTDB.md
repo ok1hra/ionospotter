@@ -54,7 +54,7 @@ DXCC + cont.js's LIST read from the web resource; equal to `Cont.of` on
 call gets it as it is made (the writer and `--db-import`), an older file
 gets the column (ALTER TABLE) and its calls filled by the writer at its
 start; `meta.cont_sig` (`skim_hd_dxcc_sig`: a SHA-256 of map50.js, the
-aliases and cont.js) names the data it stands on — a new map or cont.js
+aliases, dxcc_more.js and cont.js) names the data it stands on — a new map or cont.js
 = every call's continent again at the next start (218 calls in
 < 0.1 s). dxcc.c's own logic is in that signature too (`LOCATE_REV`): a
 change of how it finds a call's DXCC gets a new one (`docs/SPOTS.md` "A
