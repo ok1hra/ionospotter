@@ -95,7 +95,10 @@ long-wave transmitter, WWVB, and it is on MSF's frequency.
 - **Six transmitters a station, everywhere** (Dan: "i v evrope muzeme aktivovat
   jen sest nejblizsich stanic"). The table has seven and two share a frequency:
   the nearer of those by the locator is the station's (`skim_timesig_near`). In
-  Europe these are the six nearest, WWVB the farthest (gate `timesig-na`); in
+  Europe these are the six nearest, WWVB the farthest (gate `timesig-na`) — but
+  for Portugal, Iceland, Madeira, the Azores and the Canaries, where RTZ is a
+  little farther than WWVB and stays, since WWVB could only come in MSF's place.
+  DCF77 is one transmitter on two rows, its amplitude and its phase; in
   America RTZ stays in place of the nearer MSF, which WWVB covers. An eighth
   transmitter needs the count itself. No locator: MSF. Halfway lies in the Atlantic: Iceland has MSF, Boston WWVB.
 - The other one has no decoder, no row on the page, no name in the waterfall,

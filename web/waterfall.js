@@ -800,6 +800,7 @@ const Wf = (() => {
       if (!b) continue;
       b.hidden = !P;
       b.classList.toggle('on', !!P && P.isOpen());
+      if (id === '#wf-timep' && typeof timeNear !== 'undefined') b.title = b.title.replace(/MSF|WWVB/, timeNear('wwvb') ? 'WWVB' : 'MSF');   // the one had here
     }
   }
   function ft8Stamp() { const p = dpal(); if (p && g) { p.stamp(g, rowTimes, xOf, W); show(); } }
