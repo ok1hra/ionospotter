@@ -1586,6 +1586,10 @@ if node_prog.found()
   # stations, telnet, OPs) drawn from its answers — 0.14.0–0.15.0 threw on
   # every refresh and the map and the cluster never came.
   test('server-page', node_prog, args : [files('tests/server-page.js'), files('web-server/server-app.js'), files('web/ladder.js'), files('web/dxc.js')], timeout : 30)
+  # More stations than the maps have room for (web/map.js crowd, placeCounts;
+  # the world of the Panorama lays its dots there too): a country's dots stay
+  # in its room, each country heard has one, the rest are in its number.
+  test('map-crowd', node_prog, args : [files('tests/map-crowd.js'), meson.current_source_dir() / 'web', files('tools/design/fakeserver.mjs')], timeout : 30)
   # The design's rules in the page's source (docs/DESIGN.md): every colour,
   # size, space, radius and shadow a token of web/tokens.css, every token and
   # icon asked for there, every character in the built-in font.

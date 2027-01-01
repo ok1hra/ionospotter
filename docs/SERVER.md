@@ -474,6 +474,9 @@ QTH alone leaves only its own in the table and in the columns' filters (Dan,
     Pacific: in the Atlantic). In a low window the world stands in the middle
     and goes on, dimmed, at its sides.
   - The layers are kept in localStorage `skworld`.
+  - **A contest's crowd** (Dan, 2027-01-01): a country has as many dots as it
+    has room for, the rest in its number ("DL 70") — on both maps, by the
+    station's own `SkMap.crowd`. → WEB.md ("A crowd on the map").
 - **The azimuthal map** (Dan, 2026-12-29): the two tabs standing at the map's
   right edge (`.wm-tabs`) turn the world into the station's own map (`map.js`,
   `#azmap`) and back. It needs a centre: the locator the visitor types

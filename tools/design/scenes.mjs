@@ -137,6 +137,11 @@ export const SCENES = {
         mqtt: { up: true, values: [{ value: '21.5', prefix: 'SHACK', suffix: '°C', age_s: 4 }, { value: '4.2', prefix: 'ATTIC', suffix: '°C', age_s: 9 }] } });
       return d; }; }`); await pause(2500); } },
   status: { views: [...MAIN, 'wide', 'low'], ready: "document.querySelectorAll('#ladder tr').length > 4 && document.querySelector('#dxc table')" },
+  // … a contest's crowd on its map
+  'status-crowd': { views: [...MAIN, 'wide', 'low'], path: '/?crowd', store: { skdxc: '{"age":5,"v":8}', skwatch: '{"calls":["OK9QQQ"]}' }, ready: "document.querySelectorAll('#dxc tbody tr').length > 50", wait: 1200 },
+  'status-crowd-near': { views: ['desktop', 'mobile'], path: '/?crowd', store: { skdxc: '{"age":5,"v":8}', skmap: '{"zoom":2600,"v":4}', skwatch: '{"calls":["OK9QQQ"]}' }, ready: "document.querySelectorAll('#dxc tbody tr').length > 50", wait: 1200 },
+  'status-crowd-tip': { views: ['desktop'], path: '/?crowd', store: { skdxc: '{"age":5,"v":8}' }, ready: "/room for/.test(document.querySelector('#skmap .map-read').textContent)", wait: 300,
+    run: async (p) => { await p.until("document.querySelectorAll('#dxc tbody tr').length > 50"); await p.eval("{ const c = document.querySelector('#skmap canvas'), r = c.getBoundingClientRect(), t = document.querySelector('#skmap .map-read'); find: for (let y = 4; y < r.height; y += 6) for (let x = 4; x < r.width; x += 8) { c.dispatchEvent(new MouseEvent('mousemove', { clientX: r.left + x, clientY: r.top + y })); if (/room for/.test(t.textContent)) break find; } }"); } },
   visitor: { views: MAIN, viewer: 'lan', store: { skwhat: null, skhints: null }, ready: "document.querySelectorAll('#ladder tr').length > 4", wait: 1500 },
   stats: { views: MAIN, full: true, run: tab('stats'), ready: "document.querySelector('#chart-spots svg')", wait: 1500 },
   // Statistics → Red Pitaya, the board's tiles: its reader fell behind once
@@ -303,6 +308,15 @@ export const SCENES = {
   'server-az-ask': { views: MAIN, viewer: 'server', ready: "document.querySelector('#az-ask:not([hidden])')", wait: 400,
     run: async (p) => { await p.until("document.querySelector('#qth tbody tr')"); await p.eval("document.querySelector('[data-map=\"az\"]').click()"); } },
   'server-az': { views: [...MAIN, 'wide', 'low'], viewer: 'server', store: { skpmap: '{"az":true,"loc":"JN79"}' }, ready: "document.querySelector('#qth tbody tr') && document.querySelector('#azmap canvas')", wait: 1200 },
+  // … a contest: four stations in Europe, more stations spotted around them than the map has room for
+  'server-crowd': { views: [...MAIN, 'wide', 'low'], viewer: 'server', path: '/?crowd', store: { 'skdxc-server': '{"age":5,"v":8}', skwatch: '{"calls":["OK9QQQ"]}' }, ready: "document.querySelector('#qth tbody tr')", wait: 1200 },
+  // … and Europe closer: more of them have a dot
+  'server-crowd-near': { views: ['desktop', 'mobile'], viewer: 'server', path: '/?crowd', store: { 'skdxc-server': '{"age":5,"v":8}', skwatch: '{"calls":["OK9QQQ"]}' }, ready: "document.querySelector('#wm-bar [data-z=\"0\"]:not(.on)')", wait: 800,
+    run: async (p) => { await p.until("document.querySelector('#qth tbody tr')"); await p.eval("{ const c = document.querySelector('#worldmap canvas'), r = c.getBoundingClientRect(), k = Math.min(r.width / 360, r.height / 180); for (let i = 0; i < 4; i++) c.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: -60, clientX: r.left + r.width / 2 + 4 * k, clientY: r.top + r.height / 2 - 64 * k, cancelable: true })); }"); } },
+  // … the tip of a country's number
+  'server-crowd-tip': { views: ['desktop', 'mobile'], viewer: 'server', path: '/?crowd', store: { 'skdxc-server': '{"age":5,"v":8}' }, ready: "/room for/.test(document.querySelector('#worldmap .map-read').textContent)", wait: 300,
+    run: async (p) => { await p.until("document.querySelector('#qth tbody tr')"); await p.eval("{ const c = document.querySelector('#worldmap canvas'), r = c.getBoundingClientRect(), t = document.querySelector('#worldmap .map-read'); find: for (let y = 4; y < r.height; y += 6) for (let x = 4; x < r.width; x += 8) { c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + x, clientY: r.top + y })); if (/room for/.test(t.textContent)) break find; } }"); } },
+  'server-az-crowd': { views: [...MAIN, 'wide', 'low'], viewer: 'server', path: '/?crowd', store: { 'skdxc-server': '{"age":5,"v":8}', skwatch: '{"calls":["OK9QQQ"]}', skpmap: '{"az":true,"loc":"JN79"}' }, ready: "document.querySelector('#qth tbody tr') && document.querySelector('#azmap canvas')", wait: 1200 },
   'server-az-one': { views: ['desktop'], viewer: 'server', store: { skpmap: '{"az":true,"loc":"FN42"}' }, ready: "document.querySelector('#side li.hi')", wait: 800,
     run: async (p) => { await p.until("document.querySelector('#side li')"); await p.eval("document.querySelector('#side li[data-st=\"DL0TST\"] button').click()"); } },
   // … its first look, the logo's card, About, the phone's More

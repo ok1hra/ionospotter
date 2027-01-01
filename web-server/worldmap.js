@@ -35,7 +35,7 @@ const WorldMap = (() => {
   let spots = [], qths = [], only = '', homeLon = 0;
   // the view: z = 1 the whole world; lon, lat its middle; k px a degree (set by fit)
   const v = { W: 0, H: 0, z: 1, lon: null, lat: 0, k: 1 };
-  let marks = [], pins = [], heat = [];
+  let marks = [], pins = [], heat = [], counts = [];
 
   // the height: half the width; no more than the window has between the bar over the map and the line under it — then the world stands in
   // the middle and goes on at its sides, dimmed
@@ -193,15 +193,17 @@ const WorldMap = (() => {
 
   // ---- the labels ----------------------------------------------------------------------------
   // A label beside its dot; without room there, a short leader out from the middle of its place (the DXCC's
-  // point); without room at all none — the dot stays, and the zoom makes room.
+  // point); without room at all none — the dot stays, and the zoom makes room. A crowded country's come after
+  // everyone else's: the DX keep their calls.
   const hits = (b, list) => list.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
   function cross(p, q, r, t) {
     const o = (a, b, c) => Math.sign((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
     return o(p, q, r) * o(p, q, t) < 0 && o(r, t, p) * o(r, t, q) < 0;
   }
-  function placeLabels(g, boxes) {
+  // first: the marked and the watched calls alone, before the countries' numbers; then the others
+  function placeLabels(g, boxes, leaders, first) {
     // the dots in cells of 32 px: a label asks only those around it
-    const grid = new Map(), cell = (x, y) => `${x >> 5},${y >> 5}`, leaders = [];
+    const grid = new Map(), cell = (x, y) => `${x >> 5},${y >> 5}`;
     for (const m of marks) { const c = cell(m.x, m.y); if (!grid.has(c)) grid.set(c, []); grid.get(c).push(m); }
     const dots = (b, own) => {
       for (let i = (b[0] - 8) >> 5; i <= (b[2] + 8) >> 5; i++) {
@@ -213,10 +215,9 @@ const WorldMap = (() => {
     };
     const [l, r] = edges(), out = (b) => b[0] < l + 2 || b[2] > r - 2 || b[1] < 2 || b[3] > v.H - 2;
     const free = (b, own) => !out(b) && !hits(b, boxes) && !dots(b, own);
-    const first = (s) => (s.hi ? 2 : 0) + (s.watch ? 1 : 0);
     let missed = 0;
-    for (const m of marks.filter((x) => opt.calls || opt.db || first(x.s)).sort((a, b) => first(b.s) - first(a.s) || (b.s.snr ?? -99) - (a.s.snr ?? -99))) {
-      const s = m.s, must = first(s) > 0;
+    for (const m of marks.filter(({ s }) => (first ? s.hi || s.watch : (opt.calls || opt.db) && !s.hi && !s.watch)).sort((a, b) => !!b.s.hi - !!a.s.hi || !!a.c.count - !!b.c.count || (b.s.snr ?? -99) - (a.s.snr ?? -99))) {
+      const s = m.s, must = first;
       if (missed > 160 && !must) break;               // a full map: the rest would be tried in vain
       const call = opt.calls || must ? s.call : '';
       g.font = SkTheme.font(12, true);
@@ -229,8 +230,8 @@ const WorldMap = (() => {
         const x = left ? m.x - m.r - 3 - w : m.x + m.r + 3, b = [x, m.y - 7, x + w, m.y + 6];
         if (free(b, m)) { at = b; break; }
       }
-      for (const d of at ? [] : [18, 30, 44]) {
-        for (const f of [0, 0.35, -0.35, 0.8, -0.8]) {
+      for (const d of at ? [] : must ? [18, 30, 44, 60, 80, 105, 135] : [18, 30, 44]) {
+        for (const f of must ? [0, 0.35, -0.35, 0.8, -0.8, 1.4, -1.4, 2.2, -2.2, 3.1] : [0, 0.35, -0.35, 0.8, -0.8]) {
           const a = phi + f, ux = Math.cos(a), uy = Math.sin(a), ax = m.x + ux * d, ay = m.y + uy * d;
           const x = ux < -0.2 ? ax - w : ux > 0.2 ? ax : ax - w / 2, y = Math.abs(ux) > 0.2 ? ay - 7 : uy < 0 ? ay - 13 : ay;
           const b = [x, y, x + w, y + 13], p = [m.x + ux * (m.r + 1), m.y + uy * (m.r + 1)], q = [ax, ay];
@@ -353,25 +354,14 @@ const WorldMap = (() => {
   }
 
   // ---- drawing ---------------------------------------------------------------------------------
+  // as many dots a country as it has room for, the rest in its number: the station's own map does the same (SkMap.crowd)
   function placeDots() {
-    const groups = new Map(), at = [];
-    for (const s of spots) {
-      if (!s.where) continue;
-      const k = `${s.where.lat},${s.where.lon}`;
-      if (!groups.has(k)) groups.set(k, []);
-      groups.get(k).push(s);
-    }
-    // closer and smaller on a small scale, so that a country's crowd stays about its country
-    const pitch = clamp(2 + 0.85 * v.k, 2.6, 8), size = clamp(pitch / 7, 0.5, 1);
-    for (const list of groups.values()) {
-      const x = X(list[0].where.lon), y = Y(list[0].where.lat);
-      if (x < -80 || x > v.W + 80 || y < -80 || y > v.H + 80) continue;
-      list.sort((a, b) => (b.snr ?? -99) - (a.snr ?? -99)).forEach((s, i) => {
-        const r = pitch * Math.sqrt(i), th = i * 2.39996;            // the golden angle, the strongest in the middle
-        at.push({ s, x: x + r * Math.cos(th), y: y + r * Math.sin(th), r: opt.dots || s.hi || s.watch ? Math.max(1.4, (2.5 + Math.max(0, s.snr || 0) / 12) * size) : 0, th, n: list.length });
-      });
-    }
-    return at.sort((a, b) => (a.s.snr ?? -99) - (b.s.snr ?? -99));     // the strongest on top
+    const { dots, counts } = SkMap.crowd(spots, { k: v.k, wide: (lat) => 1 / Math.max(0.3, Math.cos(rad(lat))), P: (lat, lon) => {
+      const x = X(lon), y = Y(lat);
+      return x < -80 || x > v.W + 80 || y < -80 || y > v.H + 80 ? null : [x, y];
+    } });
+    for (const d of dots) d.r = opt.dots || d.s.hi || d.s.watch ? Math.max(1.4, d.r) : 0;
+    return { dots: dots.sort((a, b) => (a.s.snr ?? -99) - (b.s.snr ?? -99)), counts };     // the strongest on top
   }
   function draw(moving) {
     if (!el || !el.clientWidth) return;                // the page shows the azimuthal map, or another page
@@ -384,13 +374,14 @@ const WorldMap = (() => {
     const g = cv.getContext('2d'), [l, r] = edges(), boxes = [];
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawGround(g, dpr);
-    marks = []; heat = [];
+    marks = []; heat = []; counts = [];
     placePins(g, boxes);
     g.save();
     g.beginPath(); g.rect(l, 0, r - l, v.H); g.clip();
     if (opt.heat) drawHeat(g);
     else {
-      marks = placeDots();
+      const laid = placeDots();
+      marks = laid.dots;
       const from = only && opt.lines ? qths.find((q) => q.call === only) : null;
       for (const m of from ? marks : []) {
         g.globalAlpha = 0.75 - Math.min(1, m.s.age / 1800) * 0.45;
@@ -408,7 +399,13 @@ const WorldMap = (() => {
         if (s.hi) { g.strokeStyle = SkTheme.c('--text'); g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, m.r + (s.watch ? 6 : 4), 0, 7); g.stroke(); }
       }
       g.globalAlpha = 1;
-      if (!moving) placeLabels(g, boxes);
+      if (!moving) {
+        const leaders = [];
+        placeLabels(g, boxes, leaders, true);
+        counts = SkMap.placeCounts(g, laid.counts, marks, boxes, leaders, (b) => b[0] >= l + 2 && b[2] <= r - 2 && b[1] >= 2 && b[3] <= v.H - 2);
+        placeLabels(g, boxes, leaders, false);
+        SkMap.drawCounts(g, counts);
+      }
     }
     if (opt.prefixes && !moving) drawPrefixes(g, boxes);
     drawPins(g);
@@ -446,7 +443,9 @@ const WorldMap = (() => {
     bar.querySelector('[data-z="-1"]').disabled = v.z <= 1;
     bar.querySelector('[data-z="1"]').disabled = v.z >= ZMAX;
     const un = spots.filter((s) => !s.where).length, away = qths.length;
-    foot.querySelector('.wm-n').textContent = `${spots.length} station${spots.length === 1 ? '' : 's'}${un ? ` (${un} of no known country)` : ''} · ${away} QTH${away === 1 ? '' : 's'}`;
+    const drawn = marks.filter((m) => m.x >= 0 && m.x <= v.W && m.y >= 0 && m.y <= v.H).length, some = !opt.heat && drawn < spots.length - un;
+    foot.querySelector('.wm-n').title = some ? SkMap.someText : '';
+    foot.querySelector('.wm-n').textContent = `${some ? `${drawn} of ` : ''}${spots.length} station${spots.length === 1 ? '' : 's'}${un ? ` (${un} of no known country)` : ''} · ${away} QTH${away === 1 ? '' : 's'}`;
     foot.querySelector('.wm-ring').hidden = !spots.some((s) => s.nocq);
   }
   function zoomBy(f, x = v.W / 2, y = v.H / 2) {
@@ -505,7 +504,7 @@ const WorldMap = (() => {
     const q = inv(x, y);
     read.hidden = !q;
     if (!q) return;
-    const pin = pinAt(x, y), hit = pin ? null : near(marks, x, y, 9), h = near(heat, x, y, 24);
+    const pin = pinAt(x, y), number = pin ? null : SkMap.countAt(counts, x, y), hit = pin || number ? null : near(marks, x, y, 9), h = near(heat, x, y, 24);
     cv.style.cursor = pin || hit ? 'pointer' : '';
     const from = only && qths.find((s) => s.call === only), way = from && SkMap.geo(from, q.lat, q.lon);
     const km = (d) => `${Math.round(d).toLocaleString('en-US')} km`;
@@ -515,7 +514,9 @@ const WorldMap = (() => {
       t += pinText(pin.q);
     } else if (hit) {
       const s = hit.m.s;
-      t += `<span class="spot"><b>${text(s.call)}</b> ${fmtKhz(s.khz)} ${text(s.mode)}${s.nocq ? ' (not calling CQ)' : ''}${s.where ? ` · ${text(s.where.name)}` : ''}</span>` + heardBy(s);
+      t += `<span class="spot"><b>${text(s.call)}</b> ${fmtKhz(s.khz)} ${text(s.mode)}${s.nocq ? ' (not calling CQ)' : ''}${s.where ? ` · ${text(s.where.name)}` : ''}</span>` + heardBy(s) + (hit.m.c.count ? SkMap.countText(hit.m.c.count) : '');
+    } else if (number) {
+      t += SkMap.countText(number);
     } else if (h) {
       t += `<span class="spot"><b>${text(h.m.prefix)}</b> ${text(h.m.name)} · <b>${h.m.n}</b> station${h.m.n === 1 ? '' : 's'} · mean SNR <b>${Math.round(h.m.snr)} dB</b></span>`;
     }

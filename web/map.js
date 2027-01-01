@@ -70,11 +70,12 @@ const SkMap = (() => {
     return null;
   };
   let PFX = null;
+  const AREA = new Map();                          // a DXCC's area in square degrees of a plain latitude × longitude grid
   function locate(call) {
     if (typeof DXCC_PREFIX_LABELS === 'undefined') return null;
     if (!PFX) {
       PFX = {};
-      for (const [la, lo, p, , name] of DXCC_PREFIX_LABELS) if (!PFX[p]) PFX[p] = { lat: la / 100, lon: lo / 100, name, prefix: p };
+      for (const [la, lo, p, area, name] of DXCC_PREFIX_LABELS) if (!PFX[p]) { PFX[p] = { lat: la / 100, lon: lo / 100, name, prefix: p }; AREA.set(p, area / 100); }
     }
     // a portable call's country is its shorter part — 9A/OK1XYZ and OK1XYZ/9A are
     // Croatia (Dan, 2026-11-27); a call alone is itself. What only says how it is
@@ -360,6 +361,135 @@ const SkMap = (() => {
     g.restore();
   }
 
+  // ---- a crowd ---------------------------------------------------------------------------
+  // More stations than a country has room for on the map (a contest heard by several
+  // stations: Dan, 2027-01-01, "mnoho evropských stanic, které se nevejdou do Evropy"):
+  // each DXCC gets as many dots as fit about its own place and no more, the rest are
+  // in its number (placeCounts) and come as the map is zoomed in. Both maps lay their
+  // dots here — the world's too (web-server/worldmap.js).
+  //   list: the spots placed; o: { P(lat, lon) → [x, y] or null = off the map, k: px a
+  //   degree of latitude, wide(lat) → how much wider than high a degree is drawn there,
+  //   pitch: the widest the dots stand apart — closer and smaller where a country needs it }
+  // → { dots: [{ s, x, y, r, th, n }], counts: [{ name, prefix, n, drawn, x, y, R }] }, n = its DXCC's stations
+  // The dots stand on a sunflower spiral about their place. Every DXCC's strongest goes
+  // first, then every one's second … — so a crowd next door never takes the only station
+  // of a small country —, the marked and the watched calls before all; those, and a
+  // DXCC's first, always have their dot. docs/WEB.md "A crowd on the map".
+  const pitchOf = (k) => Math.min(8, Math.max(2.6, 2 + 0.85 * k));
+  const mustDraw = (s) => (s.hi ? 2 : 0) + (s.watch ? 1 : 0);
+  const unitOf = (w) => { const a = rad(w.lat), b = rad(w.lon); return [Math.cos(a) * Math.cos(b), Math.cos(a) * Math.sin(b), Math.sin(a)]; };
+  function crowd(list, o) {
+    const most = Math.max(pitchOf(o.k), o.pitch || 0), least = Math.max(2.6, 0.72 * pitchOf(o.k)), apart = 1.35 * most;
+    const lands = new Map(), places = new Map();
+    for (const s of list) {
+      const w = s.where;
+      if (!w) continue;
+      const id = w.prefix || `${w.lat},${w.lon}`;
+      if (!lands.has(id)) lands.set(id, { id, name: w.name, prefix: w.prefix, at: (w.prefix && PFX && PFX[w.prefix]) || w, all: [], drawn: 0 });
+      lands.get(id).all.push(s);
+    }
+    // a country's room: its own size; a small one with no other heard near it more — an island in the sea
+    for (const c of lands.values()) c.u = unitOf(c.at);
+    for (const c of lands.values()) {
+      let dot = -1;
+      for (const d of lands.values()) if (d !== c) dot = Math.max(dot, c.u[0] * d.u[0] + c.u[1] * d.u[1] + c.u[2] * d.u[2]);
+      const next = deg(Math.acos(Math.min(1, dot))), own = Math.sqrt(((AREA.get(c.id) || 0) * Math.cos(rad(c.at.lat))) / Math.PI);
+      c.R = Math.max(1.1 * own * o.k, Math.min(6 * most, 0.6 * next * o.k));
+      c.pitch = Math.min(most, Math.max(least, c.R / Math.sqrt(c.all.length)));
+      c.all.sort((a, b) => mustDraw(b) - mustDraw(a) || (!!a.worked - !!b.worked) || (b.snr ?? -99) - (a.snr ?? -99));
+    }
+    const placeAt = (s, c) => {
+      const w = s.where, id = `${w.lat},${w.lon}`;
+      if (!places.has(id)) {
+        const p = o.P(w.lat, w.lon);
+        // a station at its own locator stays about its square
+        places.set(id, p && { id, x: p[0], y: p[1], R: w.grid ? Math.max(0.5 * o.k, 1.5 * c.pitch) : c.R, pitch: c.pitch, wide: o.wide ? o.wide(w.lat) : 1, j: 0 });
+      }
+      return places.get(id);
+    };
+    const cells = new Map(), cell = (i, j) => i * 8192 + j;
+    const free = (x, y, own) => {                    // clear of the dots of every other place; those of its own are apart by the spiral
+      const i = Math.floor(x / apart), j = Math.floor(y / apart);
+      for (let a = i - 1; a <= i + 1; a++) {
+        for (let b = j - 1; b <= j + 1; b++) for (const d of cells.get(cell(a, b)) || []) if (d.p !== own && Math.hypot(d.x - x, d.y - y) < 0.675 * (d.p.pitch + own.pitch)) return false;
+      }
+      return true;
+    };
+    const dots = [], todo = [...lands.values()].flatMap((c) => c.all.map((s, i) => ({ s, c, rank: mustDraw(s) ? -mustDraw(s) : i })));
+    todo.sort((a, b) => a.rank - b.rank || (b.s.snr ?? -99) - (a.s.snr ?? -99));
+    for (const { s, c, rank } of todo) {
+      const p = placeAt(s, c), must = rank <= 0;
+      if (!p) { c.off = (c.off || 0) + 1; continue; }
+      let at = null;
+      for (let r = p.pitch * Math.sqrt(p.j); !at && r <= p.R * p.wide; r = p.pitch * Math.sqrt(p.j)) {
+        const th = p.j++ * 2.39996, dx = r * Math.cos(th), dy = r * Math.sin(th);          // the golden angle
+        if (Math.hypot(dx / p.wide, dy) <= p.R && free(p.x + dx, p.y + dy, p)) at = { x: p.x + dx, y: p.y + dy, th };
+      }
+      if (!at && !must) continue;
+      if (!at) { const th = p.j++ * 2.39996; at = { x: p.x + p.pitch * Math.cos(th), y: p.y + p.pitch * Math.sin(th), th }; }
+      const d = { s, ...at, p, r: (2.5 + Math.max(0, s.snr || 0) / 12) * Math.min(1, Math.max(0.5, p.pitch / 7)), n: c.all.length, c }, k = cell(Math.floor(d.x / apart), Math.floor(d.y / apart));
+      if (!cells.has(k)) cells.set(k, []);
+      cells.get(k).push(d);
+      dots.push(d);
+      c.drawn++;
+    }
+    const counts = [];
+    for (const c of lands.values()) {
+      const n = c.all.length - (c.off || 0), p = c.drawn < n && o.P(c.at.lat, c.at.lon);
+      if (p) counts.push(c.count = { name: c.name, prefix: c.prefix || c.name, n, drawn: c.drawn, x: p[0], y: p[1], R: c.R });
+    }
+    return { dots, counts: counts.sort((a, b) => (b.n - b.drawn) - (a.n - a.drawn)) };
+  }
+  // The numbers of the countries that have more stations than dots ("DL 75": all of them),
+  // the most left out first: each in the nearest free place outwards from the crowd, a leader
+  // to its country. inside(box): on the map. At most ten, and none for a few left out beside
+  // hundreds: those, and one with no room near it, are in the tip of their dots.
+  function placeCounts(g, counts, dots, boxes, leaders, inside) {
+    const out = [], h = 16, left = counts.reduce((a, c) => a + c.n - c.drawn, 0);
+    if (!counts.length) return out;
+    const sum = counts.reduce((a, c) => a + c.n, 0), mx = counts.reduce((a, c) => a + c.x * c.n, 0) / sum, my = counts.reduce((a, c) => a + c.y * c.n, 0) / sum;
+    const hit = (b) => boxes.some((q) => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]) ||
+      dots.some((m) => b[0] < m.x + m.r && b[2] > m.x - m.r && b[1] < m.y + m.r && b[3] > m.y - m.r);
+    for (const c of counts.slice(0, 10)) {
+      if (c.n - c.drawn < 0.03 * left) break;
+      g.font = SkTheme.font(12);
+      const wp = g.measureText(`${c.prefix} `).width;
+      g.font = SkTheme.font(12, true);
+      const w = wp + g.measureText(String(c.n)).width + 8, away = Math.hypot(c.x - mx, c.y - my), phi = away < 2 ? -Math.PI / 2 : Math.atan2(c.y - my, c.x - mx);
+      let box = null, line = null;
+      for (let d = 12; d <= 130 && !box; d += 10) {
+        for (const f of FAN) {
+          const a = phi + f, ux = Math.cos(a), uy = Math.sin(a), ax = c.x + ux * d, ay = c.y + uy * d;
+          const x = ux < -0.2 ? ax - w : ux > 0.2 ? ax : ax - w / 2, y = Math.abs(ux) > 0.2 ? ay - h / 2 : uy < 0 ? ay - h : ay, b = [x, y, x + w, y + h];
+          if (!inside(b) || hit(b) || leaders.some(([p, q]) => cross(p, q, [c.x, c.y], [ax, ay]) || segBox(p, q, b))) continue;
+          box = b; line = [[c.x, c.y], [ax, ay]];
+          break;
+        }
+      }
+      if (!box) continue;
+      leaders.push(line); boxes.push([box[0] - 3, box[1] - 2, box[2] + 3, box[3] + 2]);
+      out.push({ ...c, box, line, wp });
+    }
+    return out;
+  }
+  function drawCounts(g, list) {
+    g.textBaseline = 'middle';
+    for (const c of list) {
+      g.strokeStyle = SkTheme.a('--text', 0.55); g.lineWidth = 1;
+      g.beginPath(); g.moveTo(...c.line[0]); g.lineTo(...c.line[1]); g.stroke();
+    }
+    for (const c of list) {
+      const [x, y, x2, y2] = c.box;
+      g.fillStyle = SkTheme.a('--layer-3', 0.92); g.fillRect(x, y, x2 - x, y2 - y);
+      g.font = SkTheme.font(12); g.fillStyle = SkTheme.c('--text-2'); g.fillText(c.prefix, x + 4, (y + y2) / 2 + 0.5);
+      g.font = SkTheme.font(12, true); g.fillStyle = SkTheme.c('--text'); g.fillText(String(c.n), x + 4 + c.wp, (y + y2) / 2 + 0.5);
+    }
+    g.textBaseline = 'alphabetic';
+  }
+  const SOME = 'drawn on this part of the map, of all: a country gets as many dots as it has room for, the strongest stations first — a number beside it says how many it has. Zoom in for more; the DX cluster lists them all';
+  const countAt = (list, x, y) => (list || []).find((c) => x >= c.box[0] && x <= c.box[2] && y >= c.box[1] && y <= c.box[3]) || null;
+  const countText = (c) => `<span class="spot"><b>${esc(c.prefix)}</b> ${esc(c.name)} · <b>${c.n}</b> stations, room for <b>${c.drawn}</b> of them here: zoom in for more</span>`;
+
   // ---- drawing ---------------------------------------------------------------------------
   const ZOOM_STEPS = [2000, 2500, 3000, 3500, 4000, 5000, 6000, 7000, 8000, 10000, 12000, 14000, 16000, 18000, 20000];
   function autoZoom() {
@@ -396,16 +526,18 @@ const SkMap = (() => {
     const c = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
     return c.some((x, i) => cross(p, q, x, c[(i + 1) % 4]));
   }
-  function placeLabels(g, marks, boxes) {
-    const leaders = [];
+  // first: the marked and the watched calls alone, before the countries' numbers; then the others
+  function placeLabels(g, marks, boxes, leaders, first) {
     const hit = (b, own) => boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]) ||
       leaders.some(([p, q]) => segBox(p, q, b)) ||
       marks.some((m) => m !== own && b[0] < m.x + m.r && b[2] > m.x - m.r && b[1] < m.y + m.r && b[3] > m.y - m.r) ||
       [[b[0], b[1]], [b[2], b[1]], [b[0], b[3]], [b[2], b[3]]].some(([px, py]) => Math.hypot(px - view.cx, py - view.cy) > view.rr - 2);
-    const leaderFree = (p, q) => !leaders.some(([r, t]) => cross(p, q, r, t)) && !boxes.some((o) => segBox(p, q, o));
-    // the marked station first, then the watched calls (Dxc.watched), then the strongest
-    const todo = [...marks].filter((m) => opt.calls || opt.db || m.s.hi || m.s.watch)
-      .sort((a, b) => (b.s.hi - a.s.hi) || (!!b.s.watch - !!a.s.watch) || (!!a.s.worked - !!b.s.worked) || (b.s.snr - a.s.snr));
+    // (a watched call's leader may start under a QTH's diamond or its plate: the call must come out of there)
+    const leaderFree = (p, q) => !leaders.some(([r, t]) => cross(p, q, r, t)) && (first || !boxes.some((o) => segBox(p, q, o)));
+    // the marked station first, then the watched calls (Dxc.watched), then the strongest —
+    // those of a country all of whose stations have a dot before a crowd's: the DX keep their calls
+    const todo = marks.filter((m) => (first ? m.s.hi || m.s.watch : (opt.calls || opt.db) && !m.s.hi && !m.s.watch))
+      .sort((a, b) => (b.s.hi - a.s.hi) || (!!b.s.watch - !!a.s.watch) || (!!a.s.worked - !!b.s.worked) || (!!a.c.count - !!b.c.count) || (b.s.snr - a.s.snr));
     for (const m of todo) {
       const s = m.s, col = s.hi ? SkTheme.c('--text') : s.worked ? WORKED : s.watch ? WATCH : bandColor(s.band);
       const call = opt.calls || s.hi || s.watch ? s.call : '';   // SNR alone: the number only
@@ -424,8 +556,9 @@ const SkMap = (() => {
         if (!hit(b, m)) { spot = { b, ay: m.y }; break; }
       }
       // out along the centre's ray through the dot, fanned a little
+      // (on a crowded map not far: a country with more stations than dots near it only, its number says the rest)
       for (const rad of OUT) {
-        if (spot) break;
+        if (spot || (!first && rad > (m.c.count ? 58 : view.counts.length ? 96 : 225))) break;
         for (const d of FAN) {
           const a = phi + d, ux = Math.cos(a), uy = Math.sin(a);
           const ax = m.x + ux * rad, ay = m.y + uy * rad, left = ux < -0.2;
@@ -649,47 +782,38 @@ const SkMap = (() => {
     }
     view.visitor = placeVisitor(g, view, boxes);    // its label keeps the spots' labels off
     if (over) over.under(g, view, boxes, opt.lines);
-    // the spots of one DXCC share its point: fan them out on a sunflower
-    // spiral around it (the strongest in the middle), a dot each
-    const at = new Map(), groups = new Map();
-    for (const s of spots) {
-      if (!s.where) continue;
-      const k = `${s.where.lat},${s.where.lon}`;
-      if (!groups.has(k)) groups.set(k, []);
-      groups.get(k).push(s);
-    }
-    const dotR = (s) => 2.5 + Math.max(0, s.snr) / 12;
-    for (const g of groups.values()) {
-      const [px, py] = view.P(g[0].where.lat, g[0].where.lon);
-      g.sort((a, b) => b.snr - a.snr).forEach((s, k) => {
-        const r = 8 * Math.sqrt(k), th = k * 2.39996;      // the golden angle
-        at.set(s, [px + r * Math.cos(th), py + r * Math.sin(th)]);
-      });
-    }
+    // the spots of one DXCC share its point: fanned out about it, as many as it has room for
+    const placed = spots.filter((s) => s.where);
+    const { dots, counts } = crowd(placed, { P: (la, lo) => (geo(view.c, la, lo).km <= zoom * 1.05 ? view.P(la, lo) : null), k: (view.rr / zoom) * ((R * Math.PI) / 180), pitch: 8 });
     // lines and dots first (the strongest on top), the labels after them
-    const order = [...spots].filter((s) => s.where).sort((a, b) => (!!b.worked - !!a.worked) || (a.snr - b.snr));
-    for (const s of order) {
-      const [x, y] = at.get(s), col = colorOf(s);
+    dots.sort((a, b) => (!!b.s.worked - !!a.s.worked) || (a.s.snr - b.s.snr));
+    for (const { s, x, y, r, c } of dots) {
+      const col = colorOf(s);
       g.globalAlpha = 1 - Math.min(1, s.age / 1800) * 0.65;
       if (opt.lines && !over) {
         g.strokeStyle = col; g.lineWidth = 0.6;
         g.beginPath(); g.moveTo(view.cx, view.cy); g.lineTo(x, y); g.stroke();
       }
       if (!opt.dots && !s.hi && !s.watch) {               // DOTS off: a line only (its hover and label stay)
-        view.marks.push({ x, y, r: 0, s });
+        view.marks.push({ x, y, r: 0, s, c });
         g.globalAlpha = 1;
         continue;
       }
-      const r = dotR(s);
       if (s.nocq || s.de) {                               // heard, not calling (or a digital DE): a ring
         g.strokeStyle = col; g.lineWidth = 1.6; g.beginPath(); g.arc(x, y, Math.max(1.5, r - 0.8), 0, 7); g.stroke();
       } else { g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
       if (s.hi) { g.strokeStyle = SkTheme.c('--text'); g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, r + 4, 0, 7); g.stroke(); }
       if (s.watch) { g.strokeStyle = WATCH; g.lineWidth = 2; g.beginPath(); g.arc(x, y, r + (s.hi ? 7 : 4), 0, 7); g.stroke(); }
-      view.marks.push({ x, y, r, s });
+      view.marks.push({ x, y, r, s, c });
       g.globalAlpha = 1;
     }
-    if (opt.calls || opt.db || spots.some((s) => s.hi || s.watch)) placeLabels(g, view.marks, boxes);
+    const onMap = ([x1, y1, x2, y2]) => [[x1, y1], [x2, y1], [x1, y2], [x2, y2]].every(([px, py]) => Math.hypot(px - view.cx, py - view.cy) <= view.rr - 2);
+    const leaders = [];
+    placeLabels(g, view.marks, boxes, leaders, true);
+    view.counts = placeCounts(g, counts, view.marks, boxes, leaders, onMap);
+    view.drawn = dots.length;
+    placeLabels(g, view.marks, boxes, leaders, false);
+    drawCounts(g, view.counts);
     if (view.visitor) paintVisitor(g, view.visitor);
     if (over) over.draw(g);
     g.restore();
@@ -700,7 +824,10 @@ const SkMap = (() => {
     el.querySelector('[data-k=zoom]').textContent = opt.zoom ? `${fmtKm(zoom)}` : `auto · ${fmtKm(zoom)}`;
     el.querySelector('[data-o=auto]').classList.toggle('on', !opt.zoom);
     const un = spots.filter((s) => !s.where).length;
-    el.querySelector('.mc-n').textContent = `${spots.length} station${spots.length === 1 ? '' : 's'}`;
+    const some = view.drawn < spots.length - un;     // not all of them have a dot here
+    const n = el.querySelector('.mc-n');
+    n.textContent = `${some ? `${view.drawn} of ` : ''}${spots.length} station${spots.length === 1 ? '' : 's'}`;
+    n.title = some ? SOME : '';
     el.querySelector('.mc-rest').textContent = ` · ${note}${un ? `${un} unplaced · ` : ''}centre ${centerOf().what}`;
   }
   const fmtKm = (km) => `${Math.round(km).toLocaleString('en-US')} km`;
@@ -734,7 +861,8 @@ const SkMap = (() => {
     if (!q) { out.hidden = true; return; }
     const d = geo(view.c, q.lat, q.lon);
     const own = over && !view.heat ? over.hover(x, y) : '';
-    const near = own ? null : (view.marks || []).find((m) => Math.hypot(m.x - x, m.y - y) < 8);
+    const number = own ? null : countAt(view.counts, x, y);
+    const near = own || number ? null : (view.marks || []).find((m) => Math.hypot(m.x - x, m.y - y) < 8);
     const vd = (view.voa || []).reduce((b, h) => { const dd = Math.hypot(h.x - x, h.y - y); return dd < 24 && (!b || dd < b.dd) ? { h, dd } : b; }, null);
     const vName = vd && PFX ? (PFX[vd.h.p] || {}).name || '' : '';
     const hd = (view.heat || []).reduce((b, h) => { const dd = Math.hypot(h.x - x, h.y - y); return dd < 24 && (!b || dd < b.dd) ? { h, dd } : b; }, null);
@@ -744,7 +872,8 @@ const SkMap = (() => {
       (vv ? `<span class="spot">you: <b>${esc(visitorCall)}</b> · ${esc(vv.w.name)} · ${fmtKm(vv.km)}</span>` : '') +
       (vd ? `<span class="spot"><b>${esc(vd.h.p)}</b> ${esc(vName)} · REL <b>${vd.h.rel} %</b> · SNR <b>${vd.h.snr} dB</b> · MUF <b>${vd.h.muf} MHz</b> — click: its day</span>` : '') +
       (hd ? `<span class="spot"><b>${esc(hd.h.prefix || '')}</b> ${esc(hd.h.name || '')} · <b>${hd.h.n}</b> spot${hd.h.n === 1 ? '' : 's'} · mean SNR <b>${Math.round(hd.h.snr)} dB</b></span>` : '') +
-      (near ? `<span class="spot" style="color:${bandColor(near.s.band)}"><b>${esc(near.s.call)}</b> ${fmtKhz(near.s.khz)} ${esc(near.s.mode)}${near.s.nocq || near.s.de ? " (not calling CQ)" : ""} ${esc(near.s.snr)} dB${near.s.where ? ` · ${esc(near.s.where.name)}` : ''}</span>${over ? over.more(near.s) : ''}` : '') + own;
+      (near ? `<span class="spot" style="color:${bandColor(near.s.band)}"><b>${esc(near.s.call)}</b> ${fmtKhz(near.s.khz)} ${esc(near.s.mode)}${near.s.nocq || near.s.de ? " (not calling CQ)" : ""} ${esc(near.s.snr)} dB${near.s.where ? ` · ${esc(near.s.where.name)}` : ''}</span>${over ? over.more(near.s) : ''}${near.c && near.c.count ? countText(near.c.count) : ''}` : '') +
+      (number ? countText(number) : '') + own;
   }
 
   // ---- mounting --------------------------------------------------------------------------
@@ -906,5 +1035,6 @@ const SkMap = (() => {
     save(); draw();
   }
   return { mount, update, redraw: () => draw(), zoom, zoomKm: () => opt.zoom, setZoom: (km) => { opt.zoom = km; }, compact, locate, place, gridOf, geo, locToLL, llToLoc, bandColor, heatColor, center: centerLL,
+           crowd, placeCounts, drawCounts, countAt, countText, someText: SOME,
            site: (loc, call) => centerFor(loc, call).ll, subsolar, sunAlt };
 })();

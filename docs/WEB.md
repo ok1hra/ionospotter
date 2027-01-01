@@ -281,6 +281,43 @@ whom: WEB-SECURITY.md). The wheel zooms only inside the circle — outside it
 the page scrolls. Its layers are kept in localStorage `skmap` (v4: the
 calls on once for a kept map, 2026-12-06).
 
+#### A crowd on the map
+
+Dan, 2027-01-01: with four stations on the Panorama in a contest even five
+minutes showed "mnoho evropských stanic, které se nevejdou do Evropy", on
+both of its maps. Measured that day with one station and no contest: 69 of
+71 stations of the last 5 min in Europe, 28 of them German; 75 dots of one
+country, 8 px apart, made a circle of 2900 km on a 960-px azimuthal map. A
+shorter time is no way out: a QTH spots the same call again only after 10
+min, so stations still calling would go.
+
+`SkMap.crowd` (map.js) lays the dots of every map — the station's, the
+frame's (linkmap) and both of the Panorama's (worldmap.js calls it):
+
+- **A country gets as many dots as it has room for**: a disc of its own area
+  about its place (the labels' areas in `map50.js`); a small one with nobody
+  heard near it more, up to 6 dots' spacing — an island in the sea. A station
+  at its own locator (FT8 …) stays about its square.
+- Where all of them fit, they stand as far apart as ever (8 px; the world:
+  by its scale). Where not, closer and smaller, down to 0.72 of the scale's
+  spacing and never under 2.6 px; what does not fit then has no dot.
+- **Who gets one**: the marked and the watched calls always, then every
+  country's strongest, then every one's second … — a crowd never takes the
+  only station of the small country beside it.
+- **The number** (`placeCounts`, "DL 70" = all of Germany's stations that
+  pass the filters, not those left out): at most ten, the most left out
+  first, none for under 3 % of all left out. The rest say it in the tip of
+  their dots. Under the map "246 of 567 stations".
+- The calls of countries that fit whole are placed before a crowd's, and on a
+  crowded map no leader is longer than 96 px (a crowded country's 58): the
+  DX keep their calls, Europe's no longer stand about the Arctic. The marked
+  and the watched go before the numbers.
+- Only the drawing: the tables, the counts, the cluster, the heat map and
+  the frame's `shown` have every station. Zooming in gives them back.
+
+Gate `map-crowd`; the scenes `*-crowd*` with an invented contest (a page
+opened with `?crowd`, tools/design/fakeserver.mjs).
+
 ### The DX cluster
 
 - **Columns** (`COLS`): UTC, kHz, the speaker, DX, km (with the bearing's

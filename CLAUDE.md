@@ -604,6 +604,12 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   worker, worklet or weights file goes into `HARD_EXTRA`; the page's files
   go out `Cache-Control: no-cache`. → docs/WEB.md ("A new version reloads
   the page")
+- **A crowd on the map** (`SkMap.crowd`, `placeCounts` in map.js; the
+  Panorama's world too) — a country gets as many dots as it has room for, the
+  rest in its number ("DL 70" = all of its stations); every country heard, a
+  marked and a watched call always have a dot. Drawing only: no count, table
+  or filter ever reads it. Gate `map-crowd`. → docs/WEB.md ("A crowd on the
+  map")
 - **The page's picture, the offline card** (`[page] banner_text`,
   `offline_text` ≤ 600 characters; `POST /api/banner`, `<state>/banner.img`)
   — the manager's picture or the built-in block diagram, over the page and
