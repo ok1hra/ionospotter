@@ -84,7 +84,7 @@ read it before touching a stylesheet or the page's HTML** (the skill
 | `web/theme.js` | `SkTheme`: the tokens for what is drawn (canvases, SVG charts), and the icons' HTML |
 | `web/map.js` | `SkMap`: the azimuthal map, `SkMap.locate` (a call's DXCC from the map's labels), `SkMap.compact` |
 | `web/dxc.js` | `Dxc`: the DX cluster, and the page's one filter (below) |
-| `web/cont.js` | `Cont`: a call's continent — its DXCC by `SkMap.locate`, the continent from a list made from the labels' places (342 DXCC). A new DXCC in `map/map50.js` needs its line there, else its calls have none |
+| `web/cont.js` | `Cont`: a call's continent — its DXCC by `SkMap.locate`, the continent from a list made from the labels' places (343 DXCC). A new DXCC in `map/map50.js` needs its line there, else its calls have none |
 | `web/charts.js` | `Charts`: `area`, `line`, `lines`, `columns`, `mirror`, `heat` in plain SVG |
 | `web/tour.js` | the "?" tour |
 | `web/hardreload.js` | `skHardReload`, shared with the server's page and its manager page |

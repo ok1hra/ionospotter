@@ -23,6 +23,7 @@
     <file alias="hardreload.js">../web/hardreload.js</file>
     <file alias="map/map50.js" compressed="true">../web/map/map50.js</file>
     <file alias="map/dxcc_prefix_aliases.js" compressed="true">../web/map/dxcc_prefix_aliases.js</file>
+    <file alias="map/dxcc_more.js" compressed="true">../web/map/dxcc_more.js</file>
     <file alias="map/states.js" compressed="true">../web/map/states.js</file>
     <file alias="fonts/IBMPlexSansCondensed-Regular.woff2">../web/fonts/IBMPlexSansCondensed-Regular.woff2</file>
     <file alias="fonts/IBMPlexSansCondensed-SemiBold.woff2">../web/fonts/IBMPlexSansCondensed-SemiBold.woff2</file>

@@ -183,6 +183,34 @@ int main(int argc, char **argv) {
   dx("CY0A", "CY0");
   dx("VA3AB", "VE");
   dx("FO/OK1HRA", "FO");
+  /* prefixes the map's two files lack (dxcc_more.js; Dan, 2027-01-01) … */
+  dx("9W2DCW", "9M2");
+  dx("9W6EZ", "9M6");
+  dx("9W8ZZK", "9M6");
+  dx("BX2AHP", "BV");
+  dx("BW9P", "BV9P");
+  dx("ZM4T", "ZL");
+  dx("ZM7A", "ZL7");
+  dx("4K6FO", "4J");
+  dx("C4W", "5B");
+  dx("UP7L", "UN");
+  dx("9Z4Y", "9Y");
+  dx("ZR6DM", "ZS");
+  dx("3W9T", "XV");
+  dx("SW9AA", "SV9");
+  dx("U1BD", "UA/E");
+  dx("U5WF", "UR");
+  dx("4U0ITU", "4U1ITU");
+  dx("4U1A", "OE");
+  dx("4U1WB", "K");
+  dx("T2C", "T2");
+  dx("ZM/9A6C", "ZL");
+  dx("OK1HRA/4K", "4J");
+  /* … asked last: what had a country keeps it */
+  dx("4U1UN", "4U1UN");
+  dx("YB1AA", "YB");
+  dx("OK1HRA/PK", "OK");
+  dx("0AAA", NULL);
 
   printf("== a call's continent (cont.js)\n");
   ct("OK1HRA", "EU");
