@@ -143,7 +143,8 @@ another top class in at most 0.5 % of frames (0.047 %, below).
 - **What stays float**: the input projection, the classifier, the norms, the
   depthwise conv, the softmax, the activations, the front end.
 - **Where it runs**: with avx512 on a CPU that has AVX-512 BW and VNNI
-  (Intel's 10th and 11th generation, Zen 4 and 5: `dcw4_enc_q8_avx512.c`),
+  (Intel's Ice Lake, Tiger Lake and Rocket Lake — the 11th generation, of the
+  10th only the former —, Zen 4 and 5: `dcw4_enc_q8_avx512.c`),
   with avx2 where it has AVX-VNNI (Intel's 12th generation on, N100, Zen 5:
   `dcw4_enc_q8_avxvnni.c`). A CPU with neither stays on float. The plain C
   one (`dcw4_enc_q8_generic.c`) is the reference only, slower than float.

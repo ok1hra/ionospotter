@@ -1,5 +1,5 @@
 /* dcw4_enc_q8_avx512.c — the DeepCW v2 narrow encoder in int8 on AVX-512 VNNI
- * (vpdpbusd on zmm: Intel's 10th and 11th generation, Zen 4 and 5):
+ * (vpdpbusd on zmm: Intel's Ice, Tiger and Rocket Lake, Zen 4 and 5):
  * conformer_q8.inc on 16 lanes, its bits the same (gate dcw4-kernel): the
  * integer sums are exact, the float steps are that file's in its order, a
  * sum across the lanes on its 8. dcw4_kernel.c runs it only where the CPU has
