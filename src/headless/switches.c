@@ -53,7 +53,7 @@ static const struct { const char *name; SkimSwitchKind kind; } KNOWN[] = {
   { "SKIM_DCW4_GUARD", B }, { "SKIM_DCW4_SYNC", B }, { "SKIM_DCW4_DRAFT", B },
   { "SKIM_DCW4_CALLREAD", B }, { "SKIM_DCW4_CALL_SEP", B }, { "SKIM_DCW4_DROP_P", B },
   { "SKIM_DCW4_BREAK", B },
-  { "SKIM_DCW4_ISA", S }, { "SKIM_DCW4_WORKERS", S },
+  { "SKIM_DCW4_ISA", S }, { "SKIM_DCW4_INT8", S }, { "SKIM_DCW4_WORKERS", S },
   /* a band's channels on threads (pipeline.c pf_*): the output the same */
   { "SKIM_ENGINE_THREADS", S }, { "SKIM_ENGINE_THREADS_WALK", D }, { "SKIM_ENGINE_ADAPT_HOLD_S", D },
   { "SKIM_DCW4_DEBUG", D }, { "SKIM_DCW4_WTAP", D },

@@ -1488,7 +1488,7 @@ static char *v4_bench_key(guint threads) {
   }
   const SkimDcw4Net *net = skim_dcw4_net_shared(NULL);
   char *key = g_strdup_printf("%s|%s|%u|%s%s", model,
-                              net ? skim_dcw4_isa_name(skim_dcw4_net_isa(net)) : "none", threads,
+                              net ? skim_dcw4_net_encoder(net) : "none", threads,
                               SKIMMER_VERSION, SKIMMER_BUILD);
   g_free(model);
   return key;
@@ -1527,7 +1527,7 @@ static gpointer v4_bench_thread(gpointer user) {
   const guint threads = skim_decode_cw_v4_workers();
   const double wps = skim_decode_cw_v4_bench(threads, 2.0);
   const SkimDcw4Net *net = skim_dcw4_net_shared(NULL);
-  const char *isa = net ? skim_dcw4_isa_name(skim_dcw4_net_isa(net)) : "none";
+  const char *isa = net ? skim_dcw4_net_encoder(net) : "none";
   const gint64 at = g_get_real_time() / G_USEC_PER_SEC;
   g_mutex_lock(&h->v4b_lock);
   h->v4b_wps = wps;

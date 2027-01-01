@@ -146,14 +146,25 @@ dcw4_avx512_lib = static_library('dcw4-avx512',
   c_args : ['-ffp-contract=off'] +
            (dcw4_x86_64 and cc.has_multi_arguments(dcw4_avx512_args) ? dcw4_avx512_args : []),
 )
+# CW v4's network in int8: vpdpbusd on zmm, and on ymm (by inline asm: no -mavxvnni needed)
+dcw4_vnni_args = dcw4_avx512_args + ['-mavx512bw', '-mavx512vnni']
+dcw4_q8_avx512_lib = static_library('dcw4-q8-avx512',
+  ['src/engine/dcw4_enc_q8_avx512.c'],
+  c_args : ['-ffp-contract=off'] +
+           (dcw4_x86_64 and cc.has_multi_arguments(dcw4_vnni_args) ? dcw4_vnni_args : []),
+)
+dcw4_q8_avxvnni_lib = static_library('dcw4-q8-avxvnni',
+  ['src/engine/dcw4_enc_q8_avxvnni.c'],
+  c_args : dcw4_x86_64 ? ['-mavx2', '-mfma', '-ffp-contract=off'] : [],
+)
 dcw4_lib = static_library('dcw4',
   ['src/engine/dcw4_kernel.c', 'src/engine/dcw4_enc_sse.c',
-   'src/engine/dcw4_enc_generic.c', dcw4_res,
+   'src/engine/dcw4_enc_generic.c', 'src/engine/dcw4_enc_q8_generic.c', dcw4_res,
    'src/engine/drtty_kernel.c', 'src/engine/drtty_enc_sse.c',
    'src/engine/drtty_enc_generic.c', drtty_res],
   c_args : ['-ffp-contract=off'],
   dependencies : [glib_dep, gio_dep, m_dep],
-  link_with : [dcw4_avx2_lib, dcw4_avx512_lib],
+  link_with : [dcw4_avx2_lib, dcw4_avx512_lib, dcw4_q8_avx512_lib, dcw4_q8_avxvnni_lib],
 )
 
 engine_lib = static_library('ionospotter-engine',

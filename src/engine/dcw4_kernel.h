@@ -79,6 +79,19 @@ void         skim_dcw4_net_free(SkimDcw4Net *net);
 /* The encoder skim_dcw4_net_run takes when not told otherwise. */
 SkimDcw4Isa  skim_dcw4_net_isa(const SkimDcw4Net *net);
 
+/* The encoder's products in int8 (docs/DEEPCW-V4.md, "Int8"): 0 float, 1 the
+ * matrix layers, 2 the attention's too; returns the mode set (0 where the
+ * net's instruction set has no int8 encoder on this CPU). Not beside a
+ * running skim_dcw4_net_run. A new net is float; the shared one is set to 2
+ * where its encoder has int8 (never generic), SKIM_DCW4_INT8 = 0, 1, 2 says
+ * otherwise. */
+int          skim_dcw4_net_set_int8(SkimDcw4Net *net, int mode);
+/* avx512 (with VNNI; its int8 is avx2's to the bit), avx2 (with AVX-VNNI)
+ * and generic (the reference, slower than float) have one. */
+gboolean     skim_dcw4_int8_available(SkimDcw4Isa isa);
+/* What runs: "avx512", "avx512 int8", … (static text). */
+const char  *skim_dcw4_net_encoder(const SkimDcw4Net *net);
+
 /* Output frames for T input frames (stride 2). */
 static inline guint skim_dcw4_output_frames(guint T) { return (T + 1) / 2; }
 

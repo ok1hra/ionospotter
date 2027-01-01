@@ -10,11 +10,13 @@
  * A C port of SDRIAK's deepcw_narrow_fused.cpp (bubnikv/sdriak 850a08d,
  * GPL-3.0-or-later).
  *
- * The C++ original: Vojtěch Bubník OK1IAK (SDRIAK, GPL-3.0-or-later).
+ * The C++ original: Vojtěch Bubník OK1IAK (SDRIAK, GPL-3.0-or-later); the
+ * matrices in int8 after his recipe too (subnoise, conformer_q8.inc).
  * Part of IonoSpotter. GPL-3.0-or-later.
  */
 #include "dcw4_kernel.h"
 #include "dcw4_encoder.h"
+#include "dcw4_int8.h"
 #include "select.h"
 
 #include <gio/gio.h>
@@ -23,6 +25,7 @@
 #include <string.h>
 
 #if defined(__x86_64__) || defined(__i386__)
+#include <cpuid.h>
 #include <xmmintrin.h>
 #define DCW4_X86 1
 #endif
@@ -62,6 +65,9 @@ struct _SkimDcw4Net {
   const float *freq;             /* [32]                                */
   float      *pe;                /* [PE_ROWS][64]                       */
   SkimDcw4Isa isa;
+  int         int8;              /* 0 float, 1 the matrices in int8, 2 the attention too */
+  Dcw4NetQ8   q8;
+  guint8     *q8_mem;
 };
 
 /* ---- instruction sets ----------------------------------------------------- */
@@ -361,9 +367,102 @@ static gboolean bind(SkimDcw4Net *m, const guint8 *blob, gsize len, GError **err
 
 void skim_dcw4_net_free(SkimDcw4Net *m) {
   if (!m) { return; }
+  g_aligned_free(m->q8_mem);
   g_aligned_free(m->arena);
   g_free(m->pe);
   g_free(m);
+}
+
+/* ---- int8 ------------------------------------------------------------------ */
+
+/* A matrix in int8 into mem from at (NULL: only its size), per column. */
+static gsize q8_one(guint8 *mem, gsize at, const float *w, guint K, guint N, Dcw4Q8 *q) {
+  const gsize o_s = at + (gsize)K * N, o_c = o_s + N * sizeof(float), end = o_c + N * sizeof(gint32);
+  if (mem) {
+    gint8 *d = (gint8 *)mem + at;
+    float *s = (float *)(gpointer)(mem + o_s);
+    gint32 *cs = (gint32 *)(gpointer)(mem + o_c);
+    for (guint n = 0; n < N; n++) {
+      float mx = 1e-12f;
+      for (guint k = 0; k < K; k++) { mx = MAX(mx, fabsf(w[(gsize)k * N + n])); }
+      s[n] = mx / 127.0f;
+      gint32 sum = 0;
+      for (guint k = 0; k < K; k++) {
+        const float v = CLAMP(nearbyintf(w[(gsize)k * N + n] / s[n]), -127.0f, 127.0f);
+        d[((gsize)(k / 4) * N + n) * 4 + k % 4] = (gint8)v;
+        sum += (gint32)v;
+      }
+      cs[n] = 128 * sum;
+    }
+    *q = (Dcw4Q8){ d, s, cs };
+  }
+  return (end + 63) & ~(gsize)63;
+}
+
+static gsize q8_all(SkimDcw4Net *m, guint8 *mem) {
+  gsize at = 0;
+  for (guint l = 0; l < DCW4_LAYERS; l++) {
+    const Dcw4Layer *L = &m->net.layer[l];
+    Dcw4LayerQ8 *Q = &m->q8.layer[l];
+    at = q8_one(mem, at, L->ffn1_w1, DCW4_D, DCW4_FF, &Q->ffn1_w1);
+    at = q8_one(mem, at, L->ffn1_w2, DCW4_FF, DCW4_D, &Q->ffn1_w2);
+    at = q8_one(mem, at, L->qkv_w, DCW4_D, 3 * DCW4_D, &Q->qkv);
+    at = q8_one(mem, at, L->out_w, DCW4_D, DCW4_D, &Q->out);
+    at = q8_one(mem, at, L->pwin_w, DCW4_D, DCW4_FF, &Q->pwin);
+    at = q8_one(mem, at, L->pwout_w, DCW4_D, DCW4_D, &Q->pwout);
+    at = q8_one(mem, at, L->ffn2_w1, DCW4_D, DCW4_FF, &Q->ffn2_w1);
+    at = q8_one(mem, at, L->ffn2_w2, DCW4_FF, DCW4_D, &Q->ffn2_w2);
+  }
+  return at;
+}
+
+static gboolean cpu_has_avx512_vnni(void) {
+#if defined(DCW4_X86) && (defined(__GNUC__) || defined(__clang__))
+  return dcw4_q8_avx512_compiled() && cpu_has_avx512() && __builtin_cpu_supports("avx512bw") &&
+         __builtin_cpu_supports("avx512vnni");
+#else
+  return FALSE;
+#endif
+}
+
+static gboolean cpu_has_avx_vnni(void) {
+#if defined(DCW4_X86) && (defined(__GNUC__) || defined(__clang__))
+  unsigned a = 0, b = 0, c = 0, d = 0;
+  return dcw4_q8_avxvnni_compiled() && cpu_has_avx2_fma() && __get_cpuid_count(7, 1, &a, &b, &c, &d) &&
+         (a & (1u << 4));
+#else
+  return FALSE;
+#endif
+}
+
+/* The int8 encoder beside isa's float one, NULL: none runs here. */
+static Dcw4EncodeQ8Fn q8_encoder(SkimDcw4Isa isa) {
+  static gsize once;
+  static Dcw4EncodeQ8Fn z, y;
+  if (g_once_init_enter(&once)) {
+    z = cpu_has_avx512_vnni() ? dcw4_encode_q8_avx512 : NULL;
+    y = cpu_has_avx_vnni() ? dcw4_encode_q8_avxvnni : NULL;
+    g_once_init_leave(&once, 1);
+  }
+  return isa == SKIM_DCW4_ISA_AVX512 ? z : isa == SKIM_DCW4_ISA_AVX2 ? y
+       : isa == SKIM_DCW4_ISA_GENERIC ? dcw4_encode_q8_generic : NULL;
+}
+
+gboolean skim_dcw4_int8_available(SkimDcw4Isa isa) { return q8_encoder(isa) != NULL; }
+
+int skim_dcw4_net_set_int8(SkimDcw4Net *m, int mode) {
+  m->int8 = q8_encoder(m->isa) ? CLAMP(mode, 0, 2) : 0;
+  if (m->int8 && !m->q8_mem) {
+    m->q8_mem = g_aligned_alloc0(q8_all(m, NULL), 1, 64);
+    q8_all(m, m->q8_mem);
+  }
+  return m->int8;
+}
+
+const char *skim_dcw4_net_encoder(const SkimDcw4Net *m) {
+  if (!m->int8) { return skim_dcw4_isa_name(m->isa); }
+  return m->isa == SKIM_DCW4_ISA_AVX512 ? "avx512 int8" : m->isa == SKIM_DCW4_ISA_AVX2 ? "avx2 int8"
+       : "generic int8";
 }
 
 SkimDcw4Net *skim_dcw4_net_new(const guint8 *blob, gsize len, gboolean verify, SkimDcw4Isa isa,
@@ -406,6 +505,14 @@ SkimDcw4Net *skim_dcw4_net_new_builtin(SkimDcw4Isa isa, GError **error) {
   return m;
 }
 
+/* The shared net's int8 mode: SKIM_DCW4_INT8, else int8 on every encoder that
+ * has it but generic, whose int8 is the reference only (slower than float) —
+ * so SKIM_DCW4_ISA=generic stays the CPU-independent float. */
+static int int8_wanted(SkimDcw4Isa isa) {
+  const char *e = g_getenv("SKIM_DCW4_INT8");
+  return e && *e ? atoi(e) : isa == SKIM_DCW4_ISA_GENERIC ? 0 : 2;
+}
+
 const SkimDcw4Net *skim_dcw4_net_shared(const char **error) {
   static gsize once = 0;
   static SkimDcw4Net *net = NULL;
@@ -419,6 +526,8 @@ const SkimDcw4Net *skim_dcw4_net_shared(const char **error) {
     } else if (!(net = skim_dcw4_net_new_builtin(isa, &e))) {
       err = g_strdup(e->message);
       g_error_free(e);
+    } else {
+      skim_dcw4_net_set_int8(net, int8_wanted(net->isa));
     }
     g_once_init_leave(&once, 1);
   }
@@ -507,14 +616,14 @@ static void group_norm_relu(float *x, gsize W, guint C, guint G, const float *gs
 
 /* A thread's scratch: grown on demand, freed when the thread ends. */
 typedef struct {
-  float *xq, *col, *mm, *planar, *sq, *c0, *feat, *pe, *work, *logits;
-  gsize  n_xq, n_col, n_mm, n_planar, n_sq, n_c0, n_feat, n_pe, n_work, n_logits;
+  float *xq, *col, *mm, *planar, *sq, *c0, *feat, *pe, *work, *logits, *att;
+  gsize  n_xq, n_col, n_mm, n_planar, n_sq, n_c0, n_feat, n_pe, n_work, n_logits, n_att;
 } Scratch;
 
 static void scratch_free(gpointer p) {
   Scratch *s = p;
   g_aligned_free(s->xq); g_aligned_free(s->col); g_aligned_free(s->mm); g_aligned_free(s->planar); g_aligned_free(s->sq);
-  g_aligned_free(s->c0); g_aligned_free(s->feat); g_aligned_free(s->pe); g_aligned_free(s->work); g_aligned_free(s->logits);
+  g_aligned_free(s->c0); g_aligned_free(s->feat); g_aligned_free(s->pe); g_aligned_free(s->work); g_aligned_free(s->logits); g_aligned_free(s->att);
   g_free(s);
 }
 
@@ -633,7 +742,13 @@ void skim_dcw4_net_run(const SkimDcw4Net *m, const float *tile, guint T, float *
                             : isa == SKIM_DCW4_ISA_AVX2   ? dcw4_encode_avx2
                             : isa == SKIM_DCW4_ISA_SSE    ? dcw4_encode_sse
                                                           : dcw4_encode_generic;
-  encode(&m->net, feat, pe, T1, logits, work);
+  const Dcw4EncodeQ8Fn encode_q8 = m->int8 ? q8_encoder(isa) : NULL;
+  if (encode_q8) {
+    float *att = grow(&s->att, &s->n_att, DCW4_Q8_ATT_BYTES(T1) / sizeof(float) + 1);
+    encode_q8(&m->net, &m->q8, m->int8, feat, pe, T1, logits, work, (unsigned char *)att);
+  } else {
+    encode(&m->net, feat, pe, T1, logits, work);
+  }
   /* LogSoftmax over the 42 classes */
   for (guint t = 0; t < T1; t++) {
     const float *z = logits + (gsize)t * DCW4_CLASSES_PAD;

@@ -177,8 +177,9 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   v4_workers`, `v4_guard`) — e04's DeepCW v2 narrow network as our own C
   forward pass, bit-exact to SDRIAK's port, encoder picked at run time,
   weights built in; words out whole; its call reader writes only
-  MASTER.SCP calls. A CPU-independent reference runs
-  `SKIM_DCW4_ISA=generic`. A spot's speed is the word's own dit
+  MASTER.SCP calls. Int8 (Vojta OK1IAK's recipe) by default where the CPU
+  has VNNI, AVX-512's bits = AVX-VNNI's; `SKIM_DCW4_INT8=0` = float. A
+  CPU-independent reference runs `SKIM_DCW4_ISA=generic`, always float. A spot's speed is the word's own dit
   (`word_dit_text`), never the keying's level. Gates `dcw4-kernel`,
   `dcw4-stream`. → docs/DEEPCW-V4.md.
 - **The text path's decoder and feed defaults** (`[feed] min_score`,
