@@ -239,7 +239,18 @@ changed together.**
   unreachable (KH6 → USA, FG → France, VK9N → Australia, 4O → Serbia …).
   The vendored alias file stays unchanged; a new special case in it needs
   its line in dxcc.c too.
-- **Prefixes those two files lack are in `web/map/dxcc_more.js`**, ours
+- **Prefixes those two files give to another country are in
+  `web/map/dxcc_more.js`, `DXCC_FIRST`** (2027-01-01, Dan: "oprav i špatně
+  zařazené prefixy"): EC8 was Spain and not the Canaries, CQ3 Portugal and
+  not Madeira, CR2 not the Azores, R2F not Kaliningrad, BU2 China and not
+  Taiwan, AL7 the USA and not Alaska; R8/R9 with F, G or X (Perm, Komi) is
+  European Russia. A row = a label and a regular expression of its calls'
+  beginnings, asked before everything else, the first that fits wins. Against
+  AD1C's cty.dat of 2026-12-31: of MASTER.SCP's 50 004 calls it knows, 49 915
+  agree (49 673 before). What is left is single calls it lists one by one (a
+  KH6 living in Ohio, TO4A), not prefixes, and KG4 with three letters, the USA
+  here by our own rule.
+- **Prefixes those two files lack are in the same file, `DXCC_MORE`**
   (2027-01-01, Dan: 9W, BX, ZM, 4K — then all of them: C4, UN–UQ, 9Z, ZR,
   3W, SW, China's 3H–3U …; 138 of MASTER.SCP's 50 024 calls had no country).
   It is asked last, only for what the two give nothing, so a line there

@@ -71,6 +71,7 @@ const SkMap = (() => {
   };
   let PFX = null;
   const MORE = new Map();                          // map/dxcc_more.js: a prefix → its label's
+  let FIRST = null;                                // … and its DXCC_FIRST: one expression, a group a label
   const AREA = new Map();                          // a DXCC's area in square degrees of a plain latitude × longitude grid
   function locate(call) {
     if (typeof DXCC_PREFIX_LABELS === 'undefined') return null;
@@ -78,6 +79,8 @@ const SkMap = (() => {
       PFX = {};
       for (const [la, lo, p, area, name] of DXCC_PREFIX_LABELS) if (!PFX[p]) { PFX[p] = { lat: la / 100, lon: lo / 100, name, prefix: p }; AREA.set(p, area / 100); }
       for (const [p, l] of Object.entries(typeof DXCC_MORE !== 'undefined' ? DXCC_MORE : {})) for (const x of l.split(' ')) MORE.set(x, p);
+      const first = typeof DXCC_FIRST !== 'undefined' ? DXCC_FIRST : {};
+      FIRST = { labels: Object.keys(first), re: new RegExp(`^(?:${Object.values(first).map((x) => `(${x.replace(/\(/g, '(?:')})`).join('|') || '$.'})`) };
     }
     // a portable call's country is its shorter part — 9A/OK1XYZ and OK1XYZ/9A are
     // Croatia (Dan, 2026-11-27); a call alone is itself. What only says how it is
@@ -103,6 +106,8 @@ const SkMap = (() => {
   }
   function partLand(base) {                        // one part's DXCC (locate)
     const norm = base.replace(/[^A-Z0-9/]/g, '');
+    const fm = FIRST.re.exec(norm), fl = fm && PFX[FIRST.labels[fm.findIndex((x, i) => i && x !== undefined) - 1]];
+    if (fl) return fl;                             // the prefixes the aliases give to another country (EC8, CQ3, R2F …)
     const terr = usTerritory(norm);
     if (terr && PFX[terr]) return PFX[terr];
     const canon = window.canonicalizeDxccPrefixAlias ? window.canonicalizeDxccPrefixAlias(base) : base;
