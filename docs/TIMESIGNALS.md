@@ -162,9 +162,19 @@ IN1, 1 = IN2), `ants` (each one's state, SNR, error), `ab_us`, the minute's
 `ant`, and over time `cn0_a`, `cn0_b`, `ant`. From outside no `se_us`, no
 `ab_us`.
 
-**Not measured on the air yet.** The gate's stations are synthetic: one on
-each antenna alone, two on both with one 14 dB down, and one that changes
-sides, which the choice follows after some 5 minutes.
+The gate's stations are synthetic: one on each antenna alone, two on both with
+one 14 dB down, and one that changes sides, which the choice follows after some
+5 minutes.
+
+**On the air** (hra3, v0.22.1, a STEMlab 122.88-16, IN1 a transmitting antenna,
+IN2 a receiving loop, 2026-12-31 22:32 – 2027-01-01 00:23 UTC): five of the six
+locked, 111 minutes' codes read whole from each and none failed (PCSK225: 525
+frames). MSF and RBU came on the loop alone (SNR 3 and 11 dB) and had not been
+read there on one antenna; DCF77, ALS162 and PCSK225 on both. IN2 after IN1:
++12 µs by DCF77's phase, +23 ALS162, −60 PCSK225. The choice held: ALS162
+was taken from IN2 in 4 % of the minutes, DCF77's phase in 5 %, the others from
+one antenna throughout.
+RTZ: no carrier.
 
 ## The signals
 
@@ -271,7 +281,7 @@ medians of minutes (`SIGNAL[]`):
 | DCF77 | +90 (84 there; 90–105 at two places before) | 25 |
 | ALS162 | −420 (the middle 80 %: −472 … −371) | 150 |
 | PCSK225 | +5490 (its phase slews over a whole bit) | 200 |
-| MSF, RTZ, RBU | 0: not measured on the air here | 150, 300, 300 |
+| MSF, RTZ, RBU | 0: MSF +294 and RBU −332 in one night (hra3, 111 minutes each), the sky wave in them; not taken over until a day says the same. RTZ not heard | 150, 300, 300 |
 | WWVB | 0: roughly, above ("What the air says") | 300 |
 
 One receiver, one evening. The sky wave is in it for the far ones: by day
