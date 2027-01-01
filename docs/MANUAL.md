@@ -763,7 +763,7 @@ A Red Pitaya that IonoSpotter manages (agent 0.13) sends its own log here too: *
 
 ### About
 
-**About** names the authors — developed by Dan OK1HRA (a link to hra.remoteqth.com) with the generous support of Vojta OK1IAK and Pavel OK2PMU, a derivative of the original by Richard OK1BR (at its foot) — and the decoders the station runs on: Richard OK1BR's engine, e04's DeepCW and DeepRTTY, Vojta OK1IAK's SDRIAK (CW v4 follows its DeepCW analysis), WSJT-X, JS8Call-improved, wsprd, Jason Milldrum NT7S's open-hf-2800 (OHF), Jan OK2ZAW's IonoTTY (the RTTY palette's decoders A and B), Rudy N2WQ's proposals behind extractor v2, VOACAP, WDSP, WIFILT and the others — with a link to each project and its licence. It is open to everyone.
+**About** names the authors — developed by Dan OK1HRA (a link to hra.remoteqth.com) with the generous support of Vojta OK1IAK and Pavel OK2PMU, a derivative of the original by Richard OK1BR (at its foot) — and the decoders the station runs on: Richard OK1BR's engine, e04's DeepCW and DeepRTTY, Vojta OK1IAK's SDRIAK (CW v4 follows its DeepCW analysis, and his recipe for running the network in int8), WSJT-X, JS8Call-improved, wsprd, Jason Milldrum NT7S's open-hf-2800 (OHF), Jan OK2ZAW's IonoTTY (the RTTY palette's decoders A and B), Rudy N2WQ's proposals behind extractor v2, VOACAP, WDSP, WIFILT and the others — with a link to each project and its licence. It is open to everyone.
 
 ![About](manual/about.png)
 

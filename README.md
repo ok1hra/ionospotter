@@ -217,7 +217,8 @@ The [manual](docs/MANUAL.md) walks through every part of the page.
 - **CPU:** six 96 kHz CW bands with v3.1 used 70–85 % of one core on an
   i5-10210U; RTTY adds about 7.5 % of a core a band. CW v4.1 costs about
   0.6 ms of CPU per keyed channel and second of audio on AVX2 (about three
-  times v3 on a busy band); Settings → Decoders measures what this machine
+  times v3 on a busy band), about 0.4 ms on a CPU with VNNI, where it runs in
+  int8 (Intel since the 10th generation, AMD since Zen 4); Settings → Decoders measures what this machine
   carries, and every setting that costs CPU is marked there. A busy band's
   FT8 + FT4 take about a fifth of a core.
 
@@ -1742,7 +1743,7 @@ written with the help of Claude Code.
 | [CWformer](https://github.com/parsimo2010/CWformer) field v5 web receiver (`web/cwformer/`: the model `int8.onnx`, its start state, `receiver.mjs`; unchanged, pinned in `web/cwformer/VENDOR.md`) | the CW palette's second decoder (F) beside DeepCW | Harris Butler (parsimo2010) | MIT |
 | [ONNX Runtime Web](https://onnxruntime.ai) 1.31.1 (`web/cwformer/vendor/`: `ort.wasm.min.mjs` and its WebAssembly, unchanged) | runs CWformer in the browser | Microsoft | MIT |
 | deepcw-engine's posterior stitcher (`dcw4_stitch.c`, a port) | CW v4: the network's output to characters | e04 | MIT |
-| [SDRIAK](https://github.com/bubnikv/sdriak) fused DeepCW kernel (`dcw4_kernel.c`, `dcw4_enc_*.c`, a C port; its encoder now `conformer.inc`, shared with DeepRTTY) and `tools/deepcw_narrow_extract.py` | the CW v4 forward pass on the CPU; CW v4 follows SDRIAK's DeepCW analysis ([DeepCW.md](https://github.com/bubnikv/sdriak/blob/master/decoder_modules/cw_engine/DeepCW.md)) | Vojtěch Bubník OK1IAK | GPL-3.0-or-later |
+| [SDRIAK](https://github.com/bubnikv/sdriak) fused DeepCW kernel (`dcw4_kernel.c`, `dcw4_enc_*.c`, a C port; its encoder now `conformer.inc`, shared with DeepRTTY) and `tools/deepcw_narrow_extract.py`; the int8 recipe of his [subnoise](https://github.com/bubnikv/subnoise) (`conformer_q8.inc`, `dcw4_enc_q8_*.c`) | the CW v4 forward pass on the CPU, in int8 where the CPU has VNNI; CW v4 follows SDRIAK's DeepCW analysis ([DeepCW.md](https://github.com/bubnikv/sdriak/blob/master/decoder_modules/cw_engine/DeepCW.md)) | Vojtěch Bubník OK1IAK | GPL-3.0-or-later |
 | CW v4's call reader (`dcw4_callread.c`) and the evidence extractor (`callev.c`) | calls read against MASTER.SCP; spots from the words as evidence | Dan OK1HRA | GPL-3.0-or-later |
 | Extractor v2 (preset `v2` of `callev.c`) and its synthetic bench (`tools/pileup-sim/`, `tools/callev-bench/`) | fewer callers spotted as runners, fewer wrong calls — [`docs/EXTRACTOR-V2.md`](docs/EXTRACTOR-V2.md) | the idea: Rudy N2WQ's proposals *CW/RTTY Skimmer from First Principles* and *Getting callsigns and roles right: from skimmer to cluster*; the synthetic-truth method and [pathsim](https://github.com/bubnikv/pathsim) (a C++ port of AE4JY's PathSim, run as an external tool): Vojtěch Bubník OK1IAK; the direction, the recordings and the choices: Dan OK1HRA | GPL-3.0-or-later |
 | [SparkGap](https://github.com/hotairfred/SparkGap)'s Gated Rule (`spot_rule2.py` and the `spot_rule.py` parts it uses, ported to C as `src/engine/gated.c`; checked spot for spot against the Python by `tools/gated-diff.py` and the gate `gated`) | the extractor `gated` — [`docs/EXTRACTOR-GATED.md`](docs/EXTRACTOR-GATED.md) | Chris White WX7V (the rule), with additions by Fred Krause WF8Z | GPL-3.0 |

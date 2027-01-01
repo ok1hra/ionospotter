@@ -73,6 +73,7 @@
 #define CF_HV (CF_HEAD_PAD / 8)          /* a head's 8-lane vectors          */
 
 #define CF_INLINE static inline __attribute__((always_inline))
+#define CF_MAYBE __attribute__((unused))      /* not in every encoder that includes this */
 #define CF_UNROLL _Pragma("GCC unroll 8")
 
 /* the depthwise conv's channels per pass, in 8-lane vectors: DeepCW's 64
@@ -179,11 +180,11 @@ static void cf_gemm_store(const float *X, unsigned ldx, unsigned M, unsigned K, 
                             unsigned N, const float *bias, float *Y, unsigned ldy) {
   cf_gemm(CF_STORE, X, ldx, M, K, W, N, bias, Y, ldy, 1.0f);
 }
-static void cf_gemm_silu(const float *X, unsigned ldx, unsigned M, unsigned K, const float *W,
+CF_MAYBE static void cf_gemm_silu(const float *X, unsigned ldx, unsigned M, unsigned K, const float *W,
                            unsigned N, const float *bias, float *Y, unsigned ldy) {
   cf_gemm(CF_SILU, X, ldx, M, K, W, N, bias, Y, ldy, 1.0f);
 }
-static void cf_gemm_residual(const float *X, unsigned ldx, unsigned M, unsigned K,
+CF_MAYBE static void cf_gemm_residual(const float *X, unsigned ldx, unsigned M, unsigned K,
                                const float *W, unsigned N, const float *bias, float *Y,
                                unsigned ldy, float scale) {
   cf_gemm(CF_RESIDUAL, X, ldx, M, K, W, N, bias, Y, ldy, scale);
@@ -444,13 +445,14 @@ static void cf_dwconv_silu(const float *x, unsigned T1, const float *w, const fl
 }
 
 /* The macaron FFN's half step: h += 0.5 · W2 SiLU(W1 LN(h)). */
-static void cf_ffn(float *h, unsigned T1, const float *ng, const float *nb, const float *w1,
+CF_MAYBE static void cf_ffn(float *h, unsigned T1, const float *ng, const float *nb, const float *w1,
                      const float *b1, const float *w2, const float *b2, float *y, float *big) {
   cf_layer_norm(h, T1, ng, nb, y);
   cf_gemm_silu(y, CF_D, T1, CF_D, w1, CF_FF, b1, big, CF_FF);
   cf_gemm_residual(big, CF_FF, T1, CF_FF, w2, CF_D, b2, h, CF_D, 0.5f);
 }
 
+#ifdef CF_ENCODE                 /* the int8 encoders have an entry of their own */
 void CF_MATMUL(const float *X, unsigned M, unsigned K, const float *W, unsigned N,
                  const float *b, float *Y) {
   cf_gemm_store(X, K, M, K, W, N, b, Y, N);
@@ -494,3 +496,4 @@ void CF_ENCODE(const CF_NET *net, const float *feat, const float *pe, unsigned T
   cf_gemm_store(h, CF_D, T1, CF_D, net->cls_w, CF_CLASSES_PAD, net->cls_b, logits,
                   CF_CLASSES_PAD);
 }
+#endif

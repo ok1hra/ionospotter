@@ -9,6 +9,13 @@
  *     greedy text; avx512 against avx2 to the bit.
  *  C. The network reads: a clean "CQ DE OK1HRA" tile comes back as that
  *     text, on every encoder; a tile of noise alone as nothing.
+ *  E. Int8 (skim_dcw4_net_set_int8), the matrices alone and with the
+ *     attention, on B's tiles: avx512's bits are avx2's; the greedy text
+ *     is float's on every encoder, and over all tiles the top class and the
+ *     probabilities stay within E_* of float's and of the plain-array
+ *     encoder's; C's tile reads the same text. And the default: the shared
+ *     net of a new process (this program, --shared) is int8 on every encoder
+ *     that has it but generic, SKIM_DCW4_INT8=0 is float.
  *  D. Only with SKIM_DCW4_ONNX=<model_narrow.onnx> (the pinned file) and an
  *     ONNX Runtime ort_shim finds (SKIM_ORT_LIB): every tile of B through
  *     the model itself — |Δ p| ≤ 1e-4, the same greedy text. Without
@@ -131,8 +138,166 @@ static const Case cases[] = {
 };
 #define TEXT "CQ CQ DE OK1HRA OK1HRA K TU 5NN 15 ? / R"
 
-int main(void) {
+/* E's measures, over all the tiles' frames: not the largest |Δ p| (a CTC
+ * spike one frame later is 1, and reads the same), but how many frames have
+ * another top class, and the mean of a frame's largest |Δ p|. */
+#define E_TOP_PCT 0.5
+#define E_MEAN    0.005
+typedef struct { gsize frames, top; double sum, worst; } Apart;
+
+static void apart(Apart *a, const float *x, const float *y, guint T1) {
+  for (guint t = 0; t < T1; t++, x += SKIM_DCW4_CLASSES, y += SKIM_DCW4_CLASSES) {
+    int kx = 0, ky = 0;
+    for (int c = 1; c < SKIM_DCW4_CLASSES; c++) {
+      if (x[c] > x[kx]) { kx = c; }
+      if (y[c] > y[ky]) { ky = c; }
+    }
+    const double d = max_pdiff(x, y, SKIM_DCW4_CLASSES);
+    a->frames++;
+    a->top += kx != ky;
+    a->sum += d;
+    a->worst = MAX(a->worst, d);
+  }
+}
+
+static void apart_check(const Apart *a, int mode, const char *who, const char *of) {
+  if (!a->frames) { return; }
+  const double top = 100.0 * (double)a->top / (double)a->frames, mean = a->sum / (double)a->frames;
+  printf("E: mode %d, %s against %s: top class differs in %.3f %% of %zu frames, |Δ p| mean %.5f, worst %.3f\n",
+         mode, who, of, top, a->frames, mean, a->worst);
+  CHECK(top <= E_TOP_PCT && mean <= E_MEAN, "mode %d: %s is too far from %s", mode, who, of);
+}
+
+/* What the shared net runs in a process with these switches (NULL: unset). */
+static char *shared_encoder(const char *self, const char *isa, const char *int8) {
+  char **env = g_get_environ();
+  env = isa ? g_environ_setenv(env, "SKIM_DCW4_ISA", isa, TRUE) : g_environ_unsetenv(env, "SKIM_DCW4_ISA");
+  env = int8 ? g_environ_setenv(env, "SKIM_DCW4_INT8", int8, TRUE) : g_environ_unsetenv(env, "SKIM_DCW4_INT8");
+  char *argv[] = { (char *)self, "--shared", NULL }, *out = NULL;
+  g_spawn_sync(NULL, argv, env, G_SPAWN_DEFAULT, NULL, NULL, &out, NULL, NULL, NULL);
+  g_strfreev(env);
+  return out;
+}
+
+static void gate_default(const char *self) {
+  SkimDcw4Isa have[SKIM_DCW4_ISAS];
+  const guint nisa = skim_dcw4_isas_available(have);
+  for (guint i = 0; i < nisa; i++) {
+    const char *name = skim_dcw4_isa_name(have[i]);
+    const gboolean q8 = have[i] != SKIM_DCW4_ISA_GENERIC && skim_dcw4_int8_available(have[i]);
+    char *want = g_strdup_printf("%s%s", name, q8 ? " int8" : "");
+    char *got = shared_encoder(self, name, NULL), *off = shared_encoder(self, name, "0");
+    CHECK(g_strcmp0(got, want) == 0, "the shared net on %s is \"%s\", not \"%s\"", name, got, want);
+    CHECK(g_strcmp0(off, name) == 0, "SKIM_DCW4_INT8=0 on %s is \"%s\", not float", name, off);
+    if (i == 0) {
+      char *best = shared_encoder(self, NULL, NULL);
+      CHECK(g_strcmp0(best, want) == 0, "the shared net here is \"%s\", not \"%s\"", best, want);
+      printf("E: the default here: %s\n", best);
+      g_free(best);
+    }
+    g_free(want);
+    g_free(got);
+    g_free(off);
+  }
+}
+
+static void gate_int8(void) {
+  SkimDcw4Net *net = skim_dcw4_net_new_builtin(SKIM_DCW4_ISA_GENERIC, NULL);
+  if (!net) { return; }
+  static const SkimDcw4Isa isas[] = { SKIM_DCW4_ISA_AVX512, SKIM_DCW4_ISA_AVX2, SKIM_DCW4_ISA_GENERIC };
+  printf("E: int8 here:");
+  for (guint i = 0; i < G_N_ELEMENTS(isas); i++) {
+    if (skim_dcw4_int8_available(isas[i])) { printf(" %s", skim_dcw4_isa_name(isas[i])); }
+  }
+  printf("\n");
+  CHECK(!skim_dcw4_int8_available(SKIM_DCW4_ISA_SSE), "sse has no int8 encoder");
+  /* what Linux says the CPU has, int8 finds too */
+  char *info = NULL;
+  if (g_file_get_contents("/proc/cpuinfo", &info, NULL, NULL)) {
+    SkimDcw4Isa have[SKIM_DCW4_ISAS];
+    const guint nisa = skim_dcw4_isas_available(have);
+    gboolean avx2 = FALSE, avx512 = FALSE;
+    for (guint i = 0; i < nisa; i++) {
+      avx2 |= have[i] == SKIM_DCW4_ISA_AVX2;
+      avx512 |= have[i] == SKIM_DCW4_ISA_AVX512;
+    }
+    CHECK(skim_dcw4_int8_available(SKIM_DCW4_ISA_AVX2) == (avx2 && strstr(info, " avx_vnni") != NULL),
+          "avx2's int8 goes by the CPU's avx_vnni");
+    CHECK(skim_dcw4_int8_available(SKIM_DCW4_ISA_AVX512) ==
+          (avx512 && strstr(info, " avx512bw") && strstr(info, " avx512_vnni")),
+          "avx512's int8 goes by the CPU's avx512bw and avx512_vnni");
+    g_free(info);
+  }
+  for (int mode = 1; mode <= 2; mode++) {
+    Apart to_gen[G_N_ELEMENTS(isas)] = { { 0 } }, to_float = { 0 };
+    for (guint c = 0; c < G_N_ELEMENTS(cases); c++) {
+      const Case *k = &cases[c];
+      gboolean *key = g_new(gboolean, k->T);
+      keying(TEXT TEXT TEXT TEXT TEXT TEXT, k->wpm, 3, key, k->T);
+      float *tile = g_new(float, (gsize)k->T * 3);
+      make_tile(tile, key, k->T, k->snr, k->seed);
+      const guint T1 = skim_dcw4_output_frames(k->T);
+      const gsize n = (gsize)T1 * SKIM_DCW4_CLASSES;
+      float *fl = g_new(float, n), *ref = g_new(float, n), *got = g_new(float, n), *z = NULL;
+      CHECK(skim_dcw4_net_set_int8(net, 0) == 0, "float again");
+      skim_dcw4_net_run(net, tile, k->T, fl, SKIM_DCW4_ISA_GENERIC);
+      CHECK(skim_dcw4_net_set_int8(net, mode) == mode, "generic runs int8 mode %d", mode);
+      skim_dcw4_net_run(net, tile, k->T, ref, SKIM_DCW4_ISA_GENERIC);
+      char *ft = greedy(fl, T1), *rt = greedy(ref, T1);
+      apart(&to_float, ref, fl, T1);
+      CHECK(memcmp(fl, ref, n * sizeof(float)) != 0, "T %u mode %d: int8 ran", k->T, mode);
+      CHECK(strcmp(ft, rt) == 0, "T %u mode %d: \"%s\", float \"%s\"", k->T, mode, rt, ft);
+      for (guint i = 0; i + 1 < G_N_ELEMENTS(isas); i++) {
+        if (!skim_dcw4_int8_available(isas[i])) { continue; }
+        skim_dcw4_net_run(net, tile, k->T, got, isas[i]);
+        apart(&to_gen[i], got, ref, T1);
+        char *t = greedy(got, T1);
+        CHECK(strcmp(t, rt) == 0, "T %u mode %d %s: greedy text differs", k->T, mode,
+              skim_dcw4_isa_name(isas[i]));
+        g_free(t);
+        if (isas[i] == SKIM_DCW4_ISA_AVX512) { z = g_memdup2(got, n * sizeof(float)); }
+        if (isas[i] == SKIM_DCW4_ISA_AVX2 && z) {
+          CHECK(memcmp(got, z, n * sizeof(float)) == 0, "T %u mode %d: avx512 is not avx2 to the bit",
+                k->T, mode);
+        }
+      }
+      g_free(ft);
+      g_free(rt);
+      g_free(z);
+      g_free(fl);
+      g_free(ref);
+      g_free(got);
+      g_free(tile);
+      g_free(key);
+    }
+    apart_check(&to_float, mode, "generic", "float");
+    for (guint i = 0; i < G_N_ELEMENTS(isas); i++) {
+      apart_check(&to_gen[i], mode, skim_dcw4_isa_name(isas[i]), "generic");
+    }
+    const guint T = 750;
+    gboolean key[750];
+    keying("CQ DE OK1HRA", 22, 40, key, T);
+    float tile[750 * 3], logp[375 * SKIM_DCW4_CLASSES];
+    make_tile(tile, key, T, 20, 99);
+    for (guint i = 0; i < G_N_ELEMENTS(isas); i++) {
+      if (!skim_dcw4_int8_available(isas[i])) { continue; }
+      skim_dcw4_net_run(net, tile, T, logp, isas[i]);
+      char *t = greedy(logp, skim_dcw4_output_frames(T));
+      CHECK(strcmp(t, "CQ DE OK1HRA") == 0, "%s int8 mode %d reads \"%s\"", skim_dcw4_isa_name(isas[i]),
+            mode, t);
+      g_free(t);
+    }
+  }
+  skim_dcw4_net_free(net);
+}
+
+int main(int argc, char **argv) {
   GError *err = NULL;
+  if (argc == 2 && strcmp(argv[1], "--shared") == 0) {
+    const SkimDcw4Net *s = skim_dcw4_net_shared(NULL);
+    printf("%s", s ? skim_dcw4_net_encoder(s) : "none");
+    return s ? 0 : 1;
+  }
 
   /* ---- A */
   SkimDcw4Isa have[SKIM_DCW4_ISAS];
@@ -293,6 +458,9 @@ int main(void) {
     CHECK(text[0] == '\0', "noise reads \"%s\", not nothing", text);
     g_free(text);
   }
+
+  gate_int8();
+  gate_default(argv[0]);
 
   if (sess) { skim_ort_session_free(sess); }
   if (ort) { skim_ort_close(ort); }

@@ -1,8 +1,9 @@
 /* dcw4_bench_main.c — ionospotter-dcw4-bench: what CW v4's network costs on
  * this machine. Runs windows of a keyed tile (W s, default 6: CW v4's
  * left context 1 s + freeze guard 2 s + step 3 s) through the built-in net
- * on every encoder this CPU has, on 1 and on N threads at once, and says
- * per encoder:
+ * on every encoder this CPU has (in float, and in int8 where it has that:
+ * docs/DEEPCW-V4.md, "Int8"), on 1 and on N threads at once, and says per
+ * encoder:
  *   - ms a window, windows a second per thread and for all N;
  *   - keyed channels carried in real time (one window per channel every
  *     step S s): windows/s × S;
@@ -102,12 +103,6 @@ int main(int argc, char **argv) {
     return 2;
   }
   threads = CLAMP(threads, 1, 256);
-  SkimDcw4Net *net = skim_dcw4_net_new_builtin(SKIM_DCW4_ISA_AUTO, &err);
-  if (!net) {
-    fprintf(stderr, "the built-in net: %s\n", err->message);
-    return 1;
-  }
-
   /* a keyed tile: dits and dahs at ~25 WPM over noise, normalised */
   const guint T = (guint)lround(win * 62.5);
   float *tile = g_new(float, (gsize)T * 3);
@@ -131,21 +126,25 @@ int main(int argc, char **argv) {
   }
   printf("window %.1f s (%u frames), a channel's window every %.1f s, %.0f s a measurement\n\n",
          win, T, step, secs);
-  printf("%-8s %9s %10s | %3s %10s %11s %13s\n", "encoder", "ms/window", "windows/s", "N",
+  printf("%-12s %9s %10s | %3s %10s %11s %13s\n", "encoder", "ms/window", "windows/s", "N",
          "windows/s", "channels", "ms CPU per s");
   SkimDcw4Isa have[SKIM_DCW4_ISAS];
   const guint n = skim_dcw4_isas_available(have);
   for (guint i = 0; i < n; i++) {
     if (only != SKIM_DCW4_ISA_AUTO && have[i] != only) { continue; }
-    double c1, cn;
-    const double w1 = run(net, have[i], tile, T, 1, secs, &c1);
-    const double wn = run(net, have[i], tile, T, (guint)threads, secs, &cn);
-    printf("%-8s %9.2f %10.0f | %3d %10.0f %11.0f %13.2f\n", skim_dcw4_isa_name(have[i]), c1,
-           w1, threads, wn, wn * step, cn / step);
+    SkimDcw4Net *net = skim_dcw4_net_new_builtin(have[i], NULL);
+    for (int int8 = 0; net && int8 <= 2; int8 += 2) {
+      if (skim_dcw4_net_set_int8(net, int8) != int8) { continue; }
+      double c1, cn;
+      const double w1 = run(net, have[i], tile, T, 1, secs, &c1);
+      const double wn = run(net, have[i], tile, T, (guint)threads, secs, &cn);
+      printf("%-12s %9.2f %10.0f | %3d %10.0f %11.0f %13.2f\n", skim_dcw4_net_encoder(net), c1,
+             w1, threads, wn, wn * step, cn / step);
+    }
+    skim_dcw4_net_free(net);
   }
   printf("\nchannels = keyed channels the N threads carry in real time (windows/s × step);\n"
          "ms CPU per s = one keyed channel's network cost per second of audio, at N threads.\n");
   g_free(tile);
-  skim_dcw4_net_free(net);
   return 0;
 }

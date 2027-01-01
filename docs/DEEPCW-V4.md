@@ -63,13 +63,15 @@ is AGPL and never bundled. The narrow model is MIT since deepcw-engine
 | `weights/deepcw-v4-narrow.bin` | `tools/deepcw_narrow_extract.py` on that file, sha256 `253ffb73…0dc3` (= SDRIAK's pin) | MIT, e04's weights; `weights/deepcw-v4-narrow.NOTICE` |
 | `tools/deepcw_narrow_extract.py` | SDRIAK `850a08d965c0f8b78a05fd5ed209c00ff4cd83fb`, byte-identical | GPL-3.0-or-later |
 | `src/engine/dcw4_kernel.c`, `dcw4_encoder.h`, `conformer.inc` + `nn_v8_{avx2,sse,generic}.h` (`dcw4_encoder.inc` until 2026-12-02, now shared with DeepRTTY), `conformer16.inc` + `nn_v16_avx512.h` (ours, 2026-12-24), `dcw4_enc_{avx512,avx2,sse,generic}.c` | C port of SDRIAK `850a08d` `deepcw_narrow_fused.{h,cpp}`, `deepcw_narrow_kernel{.h,.inc,_avx2,_sse,_generic}.cpp` | GPL-3.0-or-later |
+| `src/engine/conformer_q8.inc`, `nn_q8_{avxvnni,generic}.h`, `dcw4_int8.h`, `dcw4_enc_q8_{avx512,avxvnni,generic}.c` (ours, 2027-01-01) | the recipe of Vojtěch Bubník OK1IAK's `subnoise` (`quant.py`, `deepcw_narrow_kernel.inc`) | GPL-3.0-or-later |
 | `src/engine/dcw4_stitch.c` (the posterior stitcher at L 1 s / G 2 s / S 3 s, greedy CTC) | e04 `examples/python/decode_morse.py` at `79104fb` through SDRIAK's `decode_deepcw2.cpp` (`850a08d`) | MIT (the stitcher), GPL-3.0-or-later (its history of committed rows) |
 
 The weights are built in as a GResource
 (`/ionospotter/dcw4/deepcw-v4-narrow.bin`, `weights/dcw4.gresource.xml`).
 The encoder is picked at run time: avx512 where it is compiled and the CPU
 has AVX-512 F, DQ and VL, else avx2 (AVX2 and FMA), else sse, else generic;
-`SKIM_DCW4_ISA=auto|avx512|avx2|sse|generic` forces one. The call reader is
+`SKIM_DCW4_ISA=auto|avx512|avx2|sse|generic` forces one; where the CPU has
+VNNI it runs in int8 ("Int8" below). The call reader is
 `dcw4_callread.c`, the backend (windows, words, speed, SNR) `decode_cw_v4.c`.
 
 A new model = a new blob, a new `SKIM_DCW4_BLOB_SHA256` and
@@ -107,6 +109,73 @@ AVX-512 changes the cost and nothing else. On hra3 (Ryzen 9 9955HX, Zen 5,
 whose 512-bit units are full width: 2 FMAs and 2 loads a cycle measured) a
 window takes 0.86 ms against avx2's 1.56.
 
+### Int8 (2027-01-01)
+
+Vojtěch Bubník OK1IAK's proposal and recipe
+([subnoise](https://github.com/bubnikv/subnoise), `quant.py` and
+`deepcw_narrow_kernel.inc`, GPL-3.0-or-later): the network's large products
+in 8-bit integers, by the CPU's `vpdpbusd`. **It is the default wherever the
+CPU can do it**, not a switch in Settings (Dan, 2027-01-01): it saves CPU, and
+most stations do not have hra3. `SKIM_DCW4_INT8=0` goes back to float (1 = the
+matrix layers alone, 2 = the attention too, the default).
+
+**Accepted on the whole CQ WW CW 2026** (2027-01-01): the same 244
+recordings (five bands, 168 band-hours) through CW v4 and extractor v2 in
+float and in int8, judged against the RBN as in EXTRACTOR.md:
+
+| | float | int8 |
+|---|---|---|
+| recall | 87.42 % (20290 / 23210) | 87.44 % (20275 / 23188) |
+| held callers | 1.27 % (252) | 1.27 % (251) |
+| busts | 0.16 % (31) | 0.15 % (30) |
+| CPU of the replay, the whole of CW | 84,075 s | 68,423 s (−18.6 %) |
+
+Station by station (23,355 the same in both): 174 only float found, 159 only
+int8 — **−0.06 points of recall** (95 %: −0.22 … +0.09). Vojta's bounds, set
+before: recall at most 0.3 points lower, no more busts, no more held callers,
+another top class in at most 0.5 % of frames (0.047 %, below).
+
+- **What is int8**: the matrix layers (both FFNs, QKV, the attention's
+  output, the pointwise convs) — weights a column at a time, max |w| / 127,
+  quantised when the net is loaded; a frame's row of inputs at run time, max
+  |x| / 127 — and the attention's two products: each head's q, k and v vector
+  with a scale of its own, the softmax's weights as 0–255 a query.
+- **What stays float**: the input projection, the classifier, the norms, the
+  depthwise conv, the softmax, the activations, the front end.
+- **Where it runs**: with avx512 on a CPU that has AVX-512 BW and VNNI
+  (Intel's 10th and 11th generation, Zen 4 and 5: `dcw4_enc_q8_avx512.c`),
+  with avx2 where it has AVX-VNNI (Intel's 12th generation on, N100, Zen 5:
+  `dcw4_enc_q8_avxvnni.c`). A CPU with neither stays on float. The plain C
+  one (`dcw4_enc_q8_generic.c`) is the reference only, slower than float.
+- **Who chooses**: `skim_dcw4_net_shared`, the process's one net; a net made
+  by `skim_dcw4_net_new*` is float until `skim_dcw4_net_set_int8`. Generic
+  stays float, so `SKIM_DCW4_ISA=generic` is still the CPU-independent
+  reference and the golden gate does not see int8. The start's log line, the
+  page's compute check and `v4-bench.ini`'s key say what runs ("avx512 int8"),
+  so a start with another choice measures anew. Gate `dcw4-kernel` E asks a new
+  process for each encoder's default and for the way back.
+- **The output is the same to the bit on both**: every integer sum is exact,
+  and the float steps are `conformer_q8.inc`'s in its order, also on 16
+  lanes (the softmax's sum too). Gate `dcw4-kernel` E: memcmp of the two; the
+  greedy text float's on its tiles; the top class and the mean |Δp| bounded
+  against float and against plain C. Not the largest |Δp|: a CTC spike one
+  frame later is 1 and reads the same.
+- **vpdpbusd is inline asm**: around GCC 14's `_mm512_dpbusd_epi32` the
+  accumulators are copied and written to the stack, 2.6 times the cycles of
+  the block. It also spares a compiler that knows `-mavxvnni`.
+
+Measured on 60 windows of real air, one thread beside the live service,
+median ms a window:
+
+| machine | encoder | float | int8 matrices | + int8 attention |
+|---|---|---|---|---|
+| hra3, Ryzen 9 9955HX | avx512 | 0.86 | 0.65 (1.33×) | 0.57 (1.52×) |
+| hra3, Ryzen 9 9955HX | avx2 | 1.46 | 1.03 (1.43×) | 0.98 (1.49×) |
+| hra2, i5-1135G7 at 3.0 GHz | avx512 | 1.76 | 1.31 (1.35×) | 1.15 (1.53×) |
+
+Against float on 26,911 windows of ten recordings (5.24 M frames): another
+top class in 0.047 % of frames, in 0.0046 % where float was sure (P > 0.7).
+
 ## Cost on hra2
 
 `ionospotter-dcw4-bench` (i5-1135G7, 2 threads, the live skimmer running), one
@@ -117,6 +186,10 @@ window takes 0.86 ms against avx2's 1.56.
 | avx2 | 1.94 | 515 | ~1,550 | 0.63 |
 | sse | 5.19 | 192 | ~580 | 1.87 |
 | generic | 15.5 | 64 | ~190 | 5.0 |
+
+That is float. With avx512 on the same CPU (2027-01-01): 1.72 ms a window in
+float, 1.18 in int8; on 2 threads 0.64 and 0.42 ms CPU per keyed
+channel-second.
 
 The network only; SDRIAK puts it at ~97 % of a keyed channel's cost (the
 channel's DFT and the stitcher are the rest). Idle channels run no

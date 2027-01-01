@@ -346,7 +346,7 @@ gboolean skim_decode_cw_v4_available(GError **error) {
 char *skim_decode_cw_v4_runtime_info(void) {
   const SkimDcw4Net *net = skim_dcw4_net_shared(NULL);
   tune_init();
-  return g_strdup_printf("%s, %u worker%s%s", net ? skim_dcw4_isa_name(skim_dcw4_net_isa(net)) : "none",
+  return g_strdup_printf("%s, %u worker%s%s", net ? skim_dcw4_net_encoder(net) : "none",
                          skim_decode_cw_v4_workers(), skim_decode_cw_v4_workers() == 1 ? "" : "s",
                          g_tune.sync ? ", inline" : "");
 }

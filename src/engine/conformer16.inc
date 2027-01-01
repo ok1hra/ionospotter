@@ -37,6 +37,7 @@
 #define CW_CHUNK (6 * CW_ROWS)            /* a GEMM's rows a pass over the weights */
 
 #define CF_INLINE static inline __attribute__((always_inline))
+#define CF_MAYBE __attribute__((unused))      /* not in every encoder that includes this */
 #define CF_UNROLL _Pragma("GCC unroll 16")
 
 enum { CF_STORE, CF_SILU, CF_RESIDUAL };
@@ -160,11 +161,11 @@ static void cw_gemm_store(const float *X, unsigned ldx, unsigned M, unsigned K, 
                           unsigned N, const float *bias, float *Y, unsigned ldy) {
   cw_gemm(CF_STORE, X, ldx, M, K, W, N, bias, Y, ldy, 1.0f);
 }
-static void cw_gemm_silu(const float *X, unsigned ldx, unsigned M, unsigned K, const float *W,
+CF_MAYBE static void cw_gemm_silu(const float *X, unsigned ldx, unsigned M, unsigned K, const float *W,
                          unsigned N, const float *bias, float *Y, unsigned ldy) {
   cw_gemm(CF_SILU, X, ldx, M, K, W, N, bias, Y, ldy, 1.0f);
 }
-static void cw_gemm_residual(const float *X, unsigned ldx, unsigned M, unsigned K, const float *W,
+CF_MAYBE static void cw_gemm_residual(const float *X, unsigned ldx, unsigned M, unsigned K, const float *W,
                              unsigned N, const float *bias, float *Y, unsigned ldy, float scale) {
   cw_gemm(CF_RESIDUAL, X, ldx, M, K, W, N, bias, Y, ldy, scale);
 }
@@ -409,7 +410,7 @@ static void cw_dwconv_silu(const float *x, unsigned T1, const float *w, const fl
 
 /* cf_ffn: h += 0.5 · W2 SiLU(W1 LN(h)), a chunk of frames after another (no
  * frame looks at its neighbour here), so y and big stay in the cache. */
-static void cw_ffn(float *h, unsigned T1, const float *ng, const float *nb, const float *w1,
+CF_MAYBE static void cw_ffn(float *h, unsigned T1, const float *ng, const float *nb, const float *w1,
                    const float *b1, const float *w2, const float *b2, float *y, float *big) {
   for (unsigned m = 0; m < T1; m += CW_CHUNK, h += CW_CHUNK * CF_D) {
     const unsigned mm = T1 - m < CW_CHUNK ? T1 - m : CW_CHUNK;
@@ -419,6 +420,7 @@ static void cw_ffn(float *h, unsigned T1, const float *ng, const float *nb, cons
   }
 }
 
+#ifdef CF_ENCODE                 /* the int8 encoders have an entry of their own */
 void CF_MATMUL(const float *X, unsigned M, unsigned K, const float *W, unsigned N, const float *b,
                float *Y) {
   cw_gemm_store(X, K, M, K, W, N, b, Y, N);
@@ -470,3 +472,4 @@ void CF_ENCODE(const CF_NET *net, const float *feat, const float *pe, unsigned T
   cw_gemm_store(h, CF_D, T1, CF_D, net->cls_w, CF_CLASSES_PAD, net->cls_b, logits,
                 CF_CLASSES_PAD);
 }
+#endif
