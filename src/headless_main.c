@@ -1339,6 +1339,7 @@ static SkimPipeline *feed_pipeline(const Hd *h) {
 }
 
 static void json_opt_str(GString *o, const char *v);
+static gboolean map_centre(const char *loc, gboolean exact, double *lat, double *lon);
 
 /* One mode of a band as JSON fields (no braces): what decodes it, its
  * counters and its newest stations. A mode not decoded gives zeros. */
@@ -2465,7 +2466,11 @@ static void status_build(Hd *h, gboolean print) {
   }
   char *tsj = skim_hd_timesig_status_json(h->timesig);     /* the time signals: /api/time has them whole */
   char *ntj = skim_hd_ntpd_json(h->ntpd, FALSE);
-  g_string_append_printf(json, ",\"timesig\":%s,\"ntp\":%s", tsj, ntj);
+  double nla = 0, nlo = 0;                    /* the time stations had here, decoded or not: MSF or WWVB */
+  const gboolean npos = map_centre(h->cfg.locator, TRUE, &nla, &nlo);
+  char *near = skim_timesig_near_json(npos, nla, nlo);
+  g_string_append_printf(json, ",\"timesig\":%s,\"time_near\":%s,\"ntp\":%s", tsj, near, ntj);
+  g_free(near);
   g_free(tsj);
   g_free(ntj);
   g_string_append(json, ",\"voacap\":");
@@ -3729,8 +3734,10 @@ static GPtrArray *uplink_band_msgs(Hd *h) {      /* NULL-terminated */
     }
     if (cb->time) {                              /* the time signals inside the band: their carriers */
       gboolean any = FALSE;
+      double la = 0, lo = 0;
+      const gboolean pos = map_centre(h->cfg.locator, TRUE, &la, &lo);
       for (guint k = 0; k < SKIM_TS_N; k++) {
-        if (k == SKIM_TS_DCF77P || !skim_timesig_covers(b->centre_hz, cb->rate, SKIM_TS_STATION[k].hz)) { continue; }
+        if (k == SKIM_TS_DCF77P || !skim_timesig_near((SkimTsId)k, pos, la, lo) || !skim_timesig_covers(b->centre_hz, cb->rate, SKIM_TS_STATION[k].hz)) { continue; }
         g_string_append_printf(m, "%s%.0f", any ? "," : "TIME=", SKIM_TS_STATION[k].hz);
         any = TRUE;
       }
@@ -7146,7 +7153,7 @@ static char *web_time(GHashTable *q, SkimHdWebWho who, guint *st, const char **t
 /* The NTP server's time: the averaged clock of the time signals (its thread). */
 static void ntp_clock(gint64 raw_us, SkimNtpTime *o, gpointer user) {
   /* RFC 5905's names where it has one; the clocks it does not know by their own */
-  static const char REF[SKIM_TS_N][5] = { "RTZ", "MSF", "RBU", "DCF", "DCF", "TDF", "PCSK" };
+  static const char REF[SKIM_TS_N][5] = { "RTZ", "MSF", "WWVB", "RBU", "DCF", "DCF", "TDF", "PCSK" };
   SkimTimesigNow t;
   memset(o, 0, sizeof *o);
   if (!skim_hd_timesig_now(user, raw_us, &t)) { return; }
@@ -9593,7 +9600,7 @@ int main(int argc, char **argv) {
     g_free(tdir);
     GString *in = g_string_new(NULL), *out = g_string_new(NULL);
     for (guint k = 0; k < SKIM_TS_N; k++) {
-      if (k == SKIM_TS_DCF77P) { continue; }
+      if (k == SKIM_TS_DCF77P || !skim_timesig_near((SkimTsId)k, tc.have_pos, tc.lat, tc.lon)) { continue; }
       gboolean got = FALSE;
       for (guint i = 0; i < h->nb; i++) { got |= time_on[i] && skim_timesig_covers(centres[i], rates[i], SKIM_TS_STATION[k].hz); }
       g_string_append_printf(got ? in : out, "%s%s", (got ? in : out)->len ? ", " : "", SKIM_TS_STATION[k].name);

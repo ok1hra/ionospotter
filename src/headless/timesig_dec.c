@@ -33,6 +33,8 @@ typedef float complex cf;
 #define CARR_HALF_P 40                  /* PCSK225: its data lean on the phase    */
 #define CARR_PPM    60.0                /* how far off a carrier is looked for    */
 #define CN0_MIN     24.0                /* dB-Hz: less is no carrier              */
+#define SQ_LP       16u                 /* WWVB: the filter before the square, samples */
+#define SQ_OVER     40.0                /* … its line's five bins over a bin's noise */
 #define MAX_HYP     8
 #define FINE_L      15                  /* the fine shifts: ± samples             */
 #define FINE_R      8                   /* … of which the grid shows ±            */
@@ -43,6 +45,7 @@ typedef float complex cf;
 #define LEAK        0.95f               /* the coarse sum forgets                 */
 #define UNLOCK_S    240                 /* seconds with no minute: found falsely  */
 #define LOST_S      40
+#define NO_PARITY_SURE 6.0f             /* WWVB's bits have no parity: each stands out by so much (e⁶ : 1) */
 #define FRAMES      4u                  /* PCSK225's frames kept for the picture  */
 
 const SkimTsStation SKIM_TS_STATION[SKIM_TS_N] = {
@@ -50,6 +53,8 @@ const SkimTsStation SKIM_TS_STATION[SKIM_TS_N] = {
                     "phase tones of 100 and 312.5 Hz, ten a second" },
   [SKIM_TS_MSF] = { "msf", "MSF", "Anthorn, United Kingdom", 60000.0, 54.9116, -3.2785,
                     "the carrier switched off at each second" },
+  [SKIM_TS_WWVB] = { "wwvb", "WWVB", "Fort Collins, Colorado", 60000.0, 40.6777, -105.0478,
+                     "the carrier lowered at each second, turned round by a phase code" },
   [SKIM_TS_RBU] = { "rbu", "RBU", "Taldom, Russia", 200000.0 / 3.0, 56.7333, 37.6633,
                     "phase tones of 100 and 312.5 Hz, ten a second" },
   [SKIM_TS_DCF77] = { "dcf77", "DCF77", "Mainflingen, Germany", 77500.0, 50.0156, 9.0108,
@@ -151,6 +156,7 @@ static void fft(cf *v) {
 /* The carrier at full level = 1. t: seconds from the second's mark. */
 
 #define DCF_LOW   0.15                  /* the lowered carrier                    */
+#define WWVB_LOW  0.1413                /* … by 17 dB                             */
 #define DCF_CHIP  (120.0 / 77500.0)
 #define DCF_DPHI  (15.6 * G_PI / 180.0)
 #define RBU_INDEX 0.698
@@ -186,6 +192,8 @@ static double complex wave(SkimTsId id, guint hyp, double t) {
     case SKIM_TS_MSF:                   /* A | B << 1; 4 = the minute's mark      */
       if (hyp == 4) { return t >= 0 && t < 0.5 ? 0.0 : 1.0; }
       return (t >= 0 && t < 0.1) || (t >= 0.1 && t < 0.2 && (hyp & 1)) || (t >= 0.2 && t < 0.3 && (hyp & 2)) ? 0.0 : 1.0;
+    case SKIM_TS_WWVB:                  /* 0, 1, marker; its phase code is taken off before (carrier) */
+      return t >= 0 && t < (hyp == 0 ? 0.2 : hyp == 1 ? 0.5 : 0.8) ? WWVB_LOW : 1.0;
     case SKIM_TS_ALS162:                /* 0, 1, none                             */
       if (hyp == 2) { return 1.0; }
       return cexp(I * (als_element(t + 0.05) + (hyp ? als_element(t - 0.05) : 0)));
@@ -206,6 +214,7 @@ static double complex wave(SkimTsId id, guint hyp, double t) {
 
 static const struct { guint8 nh; float from, to; } SHAPE[SKIM_TS_N] = {
   [SKIM_TS_RTZ] = { 8, 0.0f, 1.0f },     [SKIM_TS_MSF] = { 5, -0.15f, 0.75f },
+  [SKIM_TS_WWVB] = { 3, -0.1f, 0.9f },
   [SKIM_TS_RBU] = { 8, 0.0f, 1.0f },     [SKIM_TS_DCF77] = { 3, -0.1f, 0.8f },
   [SKIM_TS_DCF77P] = { 2, 0.2f, 0.9928f }, [SKIM_TS_ALS162] = { 3, -0.1f, 0.15f },
 };
@@ -220,6 +229,9 @@ static guint allowed(SkimTsId id, guint j) {
       return j < 10 || j == 20 ? 2u : j < 15 || j == 59 ? 1u : 3u;
     case SKIM_TS_MSF:
       return j == 0 ? 16u : j == 52 || j == 59 ? 0x5u : j >= 53 ? 0xAu : 15u;
+    case SKIM_TS_WWVB:                  /* a marker every ten seconds and at 0; what is never used is 0 */
+      return j == 0 || j % 10 == 9 ? 4u
+           : j % 10 == 4 || j == 10 || j == 11 || j == 20 || j == 21 || j == 35 ? 1u : 3u;
     case SKIM_TS_RBU:
     case SKIM_TS_RTZ:
       return j == 0 ? 0x08u : j == 59 ? 0xF0u : 0x0Fu;
@@ -573,7 +585,7 @@ SkimTsDec *skim_ts_dec_new(SkimTsId id, double fs, double lo_hz, const SkimTsCb 
   }
   double complex m = 0;
   for (guint k = 0; k < 4000; k++) { m += wave(id, 0, k / 4000.0); }
-  d->mean = (float)cabs(m / 4000.0);
+  d->mean = id == SKIM_TS_WWVB ? 1 : (float)cabs(m / 4000.0);
   return d;
 }
 
@@ -637,6 +649,33 @@ static void carrier_restart(SkimTsDec *d, double f) {
   clock_apply(d);
 }
 
+/* WWVB's phase code turns the carrier round from second to second, and what
+ * line is left of it comes and goes with the code. The square of the signal
+ * has none of that: a line at twice the frequency. v: the square's spectrum;
+ * back comes its noise, a bin's mean. The signal goes through a filter of
+ * SQ_LP samples first: squared, all the noise of the band falls on the line. */
+static double spectrum_squared(const SkimTsDec *d, cf *v) {
+  cf sum = 0;
+  for (guint k = 0; k < SQ_LP; k++) { sum += d->x[(d->n - FFT_N - SQ_LP + k) & RMASK]; }
+  for (guint k = 0; k < FFT_N; k++) {
+    sum += d->x[(d->n - FFT_N + k) & RMASK] - d->x[(d->n - FFT_N - SQ_LP + k) & RMASK];
+    const cf m = sum / (float)SQ_LP;
+    v[k] = cmul(m, m) * (0.5f - 0.5f * (float)cos(2 * G_PI * (k + 0.5) / FFT_N));
+  }
+  fft(v);
+  const double hz = d->fs / FFT_N;
+  float q[128];
+  guint nq = 0;
+  for (int k = (int)(15 / hz); nq + 2 <= G_N_ELEMENTS(q); k++) {
+    for (int sg = -1; sg <= 1; sg += 2) {
+      const cf c = v[(guint)(sg * k) & (FFT_N - 1)];
+      q[nq++] = crealf(c) * crealf(c) + cimagf(c) * cimagf(c);
+    }
+  }
+  qsort(q, nq, sizeof(float), cmp_float);
+  return q[nq / 4] / 0.2877;
+}
+
 /* The spectrum of the last FFT_N samples: the carrier's line within
  * CARR_PPM of its place, and the noise beside it (the quiet quarter of the
  * bins: modulation, a programme and other lines are in the loud ones). */
@@ -650,6 +689,7 @@ static void spectrum(SkimTsDec *d) {
   }
   fft(v);
   const double hz = d->fs / FFT_N, f0 = SKIM_TS_STATION[d->id].hz;
+  const gboolean sq = d->id == SKIM_TS_WWVB;
   float *q = g_new(float, FFT_N);
   guint nq = 0;
   for (int k = (int)(150 / hz); k < (int)(850 / hz); k++) {
@@ -660,7 +700,10 @@ static void spectrum(SkimTsDec *d) {
   }
   qsort(q, nq, sizeof(float), cmp_float);
   const double n0 = q[nq / 4] / 0.2877 / (w2 * d->fs);   /* a hertz, an exponential's quarter */
-  const int c0 = (int)lrint(d->lo / hz), R = (int)ceil((CARR_PPM * 1e-6 * f0 + 1) / hz);
+  double n2 = 0;
+  if (sq) { n2 = spectrum_squared(d, v); }
+  const double k2 = sq ? 2 : 1;         /* … at twice the frequency               */
+  const int c0 = (int)lrint(k2 * d->lo / hz), R = (int)ceil(k2 * (CARR_PPM * 1e-6 * f0 + 1) / hz);
   int at = 0;
   float top = -1;
   for (int k = c0 - R; k <= c0 + R; k++) {
@@ -671,13 +714,19 @@ static void spectrum(SkimTsDec *d) {
   const float am = cabsf(v[(guint)(at - 1) & (FFT_N - 1)]), a0 = cabsf(v[(guint)at & (FFT_N - 1)]),
               ap = cabsf(v[(guint)(at + 1) & (FFT_N - 1)]);
   const double off = a0 > 0 ? 2.0 * (ap - am) / (am + 2 * a0 + ap) : 0;   /* Hann's own */
-  const double f = (at + CLAMP(off, -0.5, 0.5)) * hz;
+  const double f = (at + CLAMP(off, -0.5, 0.5)) * hz / k2;
   double line = 0;
   for (int k = -2; k <= 2; k++) {
     const cf c = v[(guint)(at + k) & (FFT_N - 1)];
     line += crealf(c) * crealf(c) + cimagf(c) * cimagf(c);
   }
-  line = line / (w2 * FFT_N) - 5 * n0 * hz;
+  gboolean there = TRUE;
+  if (sq) {                             /* a line in the square is one: over its own noise */
+    there = line > SQ_OVER * n2;
+    line = sqrt(MAX(line - 5 * n2, 0) / (w2 * FFT_N));
+  } else {
+    line = line / (w2 * FFT_N) - 5 * n0 * hz;
+  }
   g_free(q);
   g_free(v);
   if (n0 <= 0 || !isfinite(n0)) {       /* nothing comes: zeros                   */
@@ -695,7 +744,7 @@ static void spectrum(SkimTsDec *d) {
     d->p_line += 0.15 * (MAX(line, 0) - d->p_line);
   }
   d->cn0 = 10 * log10(MAX(d->p_line, 1e-30) / d->n0);
-  if (d->seen ? d->cn0 < CN0_MIN - 3 : cn_now < CN0_MIN) {
+  if (d->seen ? d->cn0 < CN0_MIN - 3 || (!there && d->cn0 < CN0_MIN + 6) : cn_now < CN0_MIN || !there) {
     d->seen = FALSE;
     d->cn0 = NAN;
     if (d->have_f) { time_lost(d); }
@@ -737,22 +786,32 @@ static void carrier(SkimTsDec *d) {
     if (d->nb < 2 * w + 1) { continue; }
     /* block b = nb − 1 − w has its window */
     const guint64 b = d->nb - 1 - w;
+    const gboolean sq = d->id == SKIM_TS_WWVB;
     double complex sum = 0;
-    double ws = 0;
+    double ws = 0, w4 = 0;
     for (guint j = 0; j <= 2 * w; j++) {
       const double h = 0.5 - 0.5 * cos(2 * G_PI * (j + 1) / (2 * w + 2));
-      sum += d->p_b[(b - w + j) % NBLK] * h;
-      ws += h;
+      const double complex p = d->p_b[(b - w + j) % NBLK];
+      if (sq) {                         /* the square: the code's half turns are gone */
+        const double e = creal(p) * creal(p) + cimag(p) * cimag(p);
+        sum += p * p * h;
+        ws += e * h;
+        w4 += e * e * h;
+      } else {
+        sum += p * h;
+        ws += h;
+      }
     }
-    sum /= ws;
-    double th = carg(sum) / (2 * G_PI);
+    if (!sq) { sum /= ws; }
+    double th = carg(sum) / (sq ? 4 * G_PI : 2 * G_PI);
     if (b > d->nt && b) {
       const double was = d->th_b[(b - 1) % NBLK];
-      th += rint(was - th);
+      th += sq ? 0.5 * rint(2 * (was - th)) : rint(was - th);
     }
     if (b < d->nt) { continue; }
     d->th_b[b % NBLK] = th;
-    d->a_b[b % NBLK] = (float)(cabs(sum) / d->mean);
+    /* WWVB: the full level by the powers' own mean, whatever part of the seconds is low */
+    d->a_b[b % NBLK] = (float)(sq ? (ws > 0 ? sqrt(w4 / ws) : 0) : cabs(sum) / d->mean);
     if (b == d->nt) { d->nt = b + 1; } else { d->nt = b + 1; }
     if (b % 10 == 9 && b >= 11) {       /* once a second: the oscillator after it */
       const double slope = (th - d->th_b[(b - 10) % NBLK]) * d->fs / (10.0 * BLK);
@@ -766,13 +825,17 @@ static void carrier(SkimTsDec *d) {
     if (from > d->ny) { memset(d->y, 0, RING * sizeof(cf)); }
     const double t0 = d->th_b[(b - 1) % NBLK], t1 = th;
     const float a0 = d->a_b[(b - 1) % NBLK], a1 = d->a_b[b % NBLK];
+    float sgn[2] = { 1, 1 };            /* WWVB: which way round each block is — it turns while the carrier is low */
+    for (guint k = 0; k < 2 && sq; k++) {
+      sgn[k] = creal(d->p_b[(b - 1 + k) % NBLK] * cexp(-2 * G_PI * I * (k ? t1 : t0))) < 0 ? -1 : 1;
+    }
     for (guint k = 0; k < BLK; k++) {
       const guint64 m = from + k, bb = m / BLK;
       const double u = (k + 0.5) / BLK, ph = d->ph_b[bb % NBLK] + d->f_b[bb % NBLK] * (double)(m - bb * BLK) / d->fs +
                                               t0 + (t1 - t0) * u;
       const float a = a0 + (a1 - a0) * (float)u;
       const cf rot = (cf)cexp(-2 * G_PI * I * (ph - floor(ph)));
-      d->y[m & RMASK] = a > 0 ? cmul(d->x[m & RMASK], rot) / a : 0;
+      d->y[m & RMASK] = a > 0 ? cmul(d->x[m & RMASK], rot) * (sgn[bb - (b - 1)] / a) : 0;
     }
     d->ny = from + BLK;
   }
@@ -992,28 +1055,64 @@ static gboolean code_rbu(const guint8 *a, const guint8 *b, SkimTsTime *t) {
   return time_close(t);
 }
 
+/* WWVB's: UTC, the day of the year, no parity — its own checks are the digits,
+ * the sign of DUT1 said by three bits and the leap year. */
+static gboolean code_wwvb(const guint8 *b, SkimTsTime *t) {
+  static const guint8 W4[] = { 8, 4, 2, 1 };
+  guint dig[5] = { 0 };                 /* minute, hour, day, DUT1, year: their ones */
+  static const guint8 AT[5] = { 5, 15, 30, 40, 50 };
+  for (guint k = 0; k < 5; k++) {
+    for (guint i = 0; i < 4; i++) { dig[k] += b[AT[k] + i] * W4[i]; }
+    if (dig[k] > 9) { return FALSE; }
+  }
+  const guint d10 = b[25] * 8 + b[26] * 4 + b[27] * 2 + b[28], y10 = b[45] * 8 + b[46] * 4 + b[47] * 2 + b[48];
+  const guint yday = 100 * (2 * b[22] + b[23]) + 10 * d10 + dig[2];
+  t->min = (int)(40 * b[1] + 20 * b[2] + 10 * b[3] + dig[0]);
+  t->hour = (int)(20 * b[12] + 10 * b[13] + dig[1]);
+  t->year = 2000 + (int)(10 * y10 + dig[4]);
+  const gboolean leap = month_days(t->year, 2) == 29;
+  if (d10 > 9 || y10 > 9 || !yday || yday > (leap ? 366u : 365u) || b[55] != leap || b[36] != b[38] || b[36] == b[37]) { return FALSE; }
+  t->mon = 1;
+  t->day = (int)yday;
+  while (t->day > month_days(t->year, t->mon)) { t->day -= month_days(t->year, t->mon++); }
+  t->dst = b[58];                       /* in the USA; the time sent is UTC       */
+  t->dst_change = b[57] != b[58];
+  t->leap = b[56];
+  t->have_dut1 = TRUE;
+  t->dut1_ms = (b[36] ? 100 : -100) * (int)dig[3];
+  t->wday = wday_of(skim_ts_unix(t->year, t->mon, t->day, 0, 0, 0));
+  return time_close(t);
+}
+
 /* The minute whose seconds 0 … 59 are the last sixty: its code names the
- * second after them. */
+ * second after them; WWVB's its own first one. */
 static void minute_code(SkimTsDec *d) {
   guint8 a[60], b[60];
+  float sure = INFINITY;                /* the least a bit stands over its other value */
+  gboolean fits = TRUE;                 /* … and what is always the same is so    */
   for (guint j = 0; j < 60; j++) {
     const Rec *r = &d->rec[(d->nrec - 60 + j) % NREC];
     const guint ok = allowed(d->id, j);
     guint best = 0;
-    float top = -INFINITY;
+    float top = -INFINITY, next = -INFINITY, never = -INFINITY;
     for (guint h = 0; h < d->nh; h++) {
-      if ((!ok || (ok & (1u << h))) && r->m[h] > top) { top = r->m[h]; best = h; }
+      if (ok && !(ok & (1u << h))) { never = MAX(never, r->m[h]); continue; }
+      if (r->m[h] > top) { next = top; top = r->m[h]; best = h; } else { next = MAX(next, r->m[h]); }
     }
+    sure = MIN(sure, top - next);
+    fits &= top > never;
     const gboolean bits2 = d->id == SKIM_TS_MSF || d->id == SKIM_TS_RBU || d->id == SKIM_TS_RTZ;
     a[j] = (d->id == SKIM_TS_MSF && best == 4) || (!bits2 && best == 2) ? 0 : best & 1;
     b[j] = d->id == SKIM_TS_MSF && best == 4 ? 0 : (best >> 1) & 1;
   }
   SkimTsTime t = { 0 };
   const gboolean ok = d->id == SKIM_TS_MSF ? code_msf(a, b, &t)
+                    : d->id == SKIM_TS_WWVB ? fits && sure > NO_PARITY_SURE && code_wwvb(a, &t)
                     : d->id == SKIM_TS_RBU || d->id == SKIM_TS_RTZ ? code_rbu(a, b, &t)
                                                                    : code_dcf(a, d->id == SKIM_TS_ALS162, &t);
   if (ok) {
-    time_read(d, &t, d->isec + 1, d->next + d->sec_len);
+    const int to = d->id == SKIM_TS_WWVB ? -59 : 1;
+    time_read(d, &t, d->isec + to, d->next + to * d->sec_len);
   } else {
     d->bad++;
   }
@@ -1079,7 +1178,7 @@ static void second(SkimTsDec *d) {
       if (m[h] > m[best]) { best = h; }
     }
     /* what the symbol leaves over: the noise in the part it is sent in */
-    const gboolean re = d->id == SKIM_TS_DCF77 || d->id == SKIM_TS_MSF, im = d->id == SKIM_TS_DCF77P;
+    const gboolean re = d->id == SKIM_TS_DCF77 || d->id == SKIM_TS_MSF || d->id == SKIM_TS_WWVB, im = d->id == SKIM_TS_DCF77P;
     cf mean = 0;
     for (guint k = 0; k < d->lt; k++) { mean += v[k]; }
     mean /= (float)d->lt;
@@ -1352,7 +1451,7 @@ void skim_ts_dec_push(SkimTsDec *d, const float *iq, guint n) {
 static char sym_char(const SkimTsDec *d, guint8 b) {
   return d->id == SKIM_TS_MSF ? (b == 4 ? 'M' : "0123"[b & 3])
        : d->id == SKIM_TS_RBU || d->id == SKIM_TS_RTZ ? (b & 4 ? 'M' : "0123"[b & 3])
-       : b == 2 ? '-' : (char)('0' + b);
+       : b == 2 ? (d->id == SKIM_TS_WWVB ? 'M' : '-') : (char)('0' + b);
 }
 
 static guint second_of_minute(const SkimTsDec *d, gint64 sec) {

@@ -1,5 +1,5 @@
 /* timesig.h — the long-wave time signals of one receiver (a band's `time` in
- * [bands], docs/TIMESIGNALS.md): MSF, RBU, DCF77, ALS162, PCSK225 and RTZ all
+ * [bands], docs/TIMESIGNALS.md): MSF or WWVB, RBU, DCF77, ALS162, PCSK225 and RTZ all
  * at once, and how far apart their seconds come.
  *
  * Each station's 2 kHz around its carrier goes to its decoder (timesig_dec.h)
@@ -75,6 +75,13 @@ void     skim_hd_timesig_push2_mono(SkimHdTimesig *h, guint b, const float *iq, 
 gboolean skim_hd_timesig_band_used(SkimHdTimesig *h, guint b);
 /* Is this station inside a receiver centre ± what its rate keeps clean? */
 gboolean skim_timesig_covers(double centre, double rate, double hz);
+/* Is it one of those a receiver at this place has? Of two that send on one
+ * frequency (MSF and WWVB, 60 kHz) the nearer; with no place known MSF. So a
+ * band holds the six nearest transmitters of those here. */
+gboolean skim_timesig_near(SkimTsId id, gboolean have_pos, double lat, double lon);
+/* … their keys, ["rtz","msf",…] (status.json's time_near: what the page
+ * names on a waterfall, whether a band decodes them or not). */
+char    *skim_timesig_near_json(gboolean have_pos, double lat, double lon);
 /* A station's way to a place along the ground, µs. */
 double   skim_timesig_way_us(SkimTsId id, double lat, double lon);
 /* The clock the averaged one leans on: CLOCK_MONOTONIC_RAW, µs — no NTP of

@@ -3,7 +3,7 @@
 // as the decoder sees it, the minute with a column a second, the symbol read
 // from each, and the fields they make. Five stations of Europe: MSF, DCF77 by
 // its amplitude and by its phase, ALS162, PCSK225 (whose frames of 96 bits
-// take the place of the seconds). It decodes nothing itself: a second at a
+// take the place of the seconds); in North America WWVB in MSF's place. It decodes nothing itself: a second at a
 // time from /api/time?scope=<station>&since=<n> (timesig.h).
 //
 // Opening it puts the carrier's ±1 kHz in the left half of the waterfall and
@@ -19,6 +19,7 @@ const TimePal = (() => {
   const SIDE = 1000;                                 // Hz on either side of the carrier
   const LIST = [
     { key: 'msf', name: 'MSF', hz: 60000, how: '' },
+    { key: 'wwvb', name: 'WWVB', hz: 60000, how: '' },
     { key: 'dcf77', name: 'DCF77', hz: 77500, how: 'amplitude' },
     { key: 'dcf77p', name: 'DCF77', hz: 77500, how: 'phase' },
     { key: 'als162', name: 'ALS162', hz: 162000, how: '' },
@@ -86,6 +87,22 @@ const TimePal = (() => {
       [54, 57, 'par', 'parities', 'bits B: odd with the year, day, weekday, time',
         (b, a) => { const bad = [[17, 24, 54], [25, 35, 55], [36, 38, 56], [39, 51, 57]].filter(([f, t, p]) => !((ones(a, f, t) + (b[p] === '1')) & 1)).length; return bad ? [`${bad} wrong`, 0] : ['right', 1]; }],
       [58, 58, 'flag', 'time zone', 'bit B: 1 = summer time', onoff(58, 'summer, UTC+1', 'winter, UTC')], [59, 59, 'mark', 'end', 'always 0', null]],
+    // UTC of the minute it is sent in; a marker (M) every ten seconds, inside a field too
+    wwvb: [[0, 0, 'mark', 'mark', 'the second marker in a row: the minute begins', null],
+      [1, 8, 'min', 'minute', '40 20 10 · 8 4 2 1', p2((b) => bcd(b, 1, [40, 20, 10, 0, 8, 4, 2, 1]))],
+      [9, 11, 'none', 'marker', 'and two zeros', null],
+      [12, 18, 'hour', 'hour', '20 10 · 8 4 2 1', p2((b) => bcd(b, 12, [20, 10, 0, 8, 4, 2, 1]))],
+      [19, 21, 'none', 'marker', 'and two zeros', null],
+      [22, 33, 'day', 'day of year', '200 100 · 80 40 20 10 · 8 4 2 1', (b) => bcd(b, 22, [200, 100, 0, 80, 40, 20, 10, 0, 8, 4, 2, 1]) || ['wrong', 0]],
+      [34, 35, 'none', 'zeros', '', null],
+      [36, 43, 'dut', 'DUT1', 'the sign (101 = +, 010 = −), then 0.8 0.4 0.2 0.1 s: UT1 − UTC', (b) => { const s = b.slice(36, 39).join(''), v = bcd(b, 40, [8, 4, 2, 1]); return s === '101' || s === '010' ? `${v ? (s === '101' ? '+' : '−') : ''}${(v / 10).toFixed(1)} s` : ['wrong', 0]; }],
+      [44, 44, 'none', 'zero', '', null],
+      [45, 53, 'year', 'year', '80 40 20 10 · 8 4 2 1', (b) => 2000 + bcd(b, 45, [80, 40, 20, 10, 0, 8, 4, 2, 1])],
+      [54, 54, 'none', 'zero', '', null],
+      [55, 55, 'flag', 'leap year', '1 = this year has 366 days', onoff(55, 'yes', 'no')],
+      [56, 56, 'flag', 'leap second', '1 = at the end of this month', onoff(56, 'coming', 'no')],
+      [57, 58, 'flag', 'US DST', 'the summer time in the USA: 11 = in effect, 10 = begins today, 01 = ends today', (b) => ({ '00': 'no', 11: 'yes', 10: 'begins today', '01': 'ends today' }[`${b[57]}${b[58]}`] || '–')],
+      [59, 59, 'mark', 'marker', 'the minute ends', null]],
   };
   // MSF's second has two bits: A (the symbol's 1) and B (its 2). In a cell the one the field is made of.
   const isB = (s) => (s >= 1 && s <= 16) || (s >= 53 && s <= 58);
@@ -98,11 +115,13 @@ const TimePal = (() => {
   const SHAPE = {
     msf: { unit: 'level', lo: -15, hi: 125, tell: [[100, 200, 'A'], [200, 300, 'B']],
       f: (t, c) => (c === 'M' ? (t >= 0 && t < 500 ? 0 : 100) : (t >= 0 && t < 100) || (t >= 100 && t < 200 && Number(c) & 1) || (t >= 200 && t < 300 && Number(c) & 2) ? 0 : 100) },
+    wwvb: { unit: 'level', lo: -15, hi: 125, tell: [[200, 500, 'not a 0'], [500, 800, 'a marker']], f: (t, c) => (t >= 0 && t < ({ 0: 200, 1: 500, M: 800 }[c] || 0) ? 14 : 100) },
     dcf77: { unit: 'level', lo: -15, hi: 125, tell: [[100, 200, '0 or 1']], f: (t, c) => (t >= 0 && t < (c === '1' ? 200 : c === '0' ? 100 : 0) ? 15 : 100) },
     dcf77p: { unit: 'the code\'s sum', lo: -125, hi: 125, tell: [[200, 893, '512 chips: up = 0, down = 1']], f: (t, c) => (t < 200 ? 0 : Math.min(1, (t - 200) / 793) * (c === '1' ? -100 : c === '0' ? 100 : 0)) },
     als162: { unit: 'phase, 100 = 1 rad', lo: -125, hi: 125, tell: [[50, 150, '0 or 1']], f: (t, c) => (c === '-' ? 0 : 100 * (tri(t + 50) + (c === '1' ? tri(t - 50) : 0))) },
   };
   const HOW = { msf: 'the carrier is taken off: 100 ms for the second, 100 ms more for bit A, the next 100 for bit B',
+    wwvb: 'the carrier falls by 17 dB: 200 ms are a 0, 500 ms a 1, 800 ms a marker; that it also turns by 180° (a second code) is taken off',
     dcf77: 'the carrier falls to 15 %: 100 ms are a 0, 200 ms a 1', dcf77p: 'the phase follows a code of 512 chips, turned round for a 1',
     als162: 'the phase swings by ±1 rad round the second, once for a 0, twice for a 1', pcsk225: '96 bits of 20 ms every 3 s, the phase to one side for a 1, to the other for a 0' };
 
@@ -112,6 +131,7 @@ const TimePal = (() => {
     if (!w || !w.bandsAt) return [];
     const out = [];
     for (const s of LIST) {
+      if (typeof timeNear !== 'undefined' && !timeNear(s.key)) continue;   // MSF or WWVB
       for (const b of w.bandsAt(s.hz - SIDE, s.hz + SIDE)) {
         out.push({ ...s, mode: 'TIME', dial_hz: s.hz, lo_hz: s.hz - SIDE, hi_hz: s.hz + SIDE, rx: b.rx, band: b.name, off: b.name !== on });
       }
@@ -458,7 +478,7 @@ const TimePal = (() => {
     }
     const pcsk = dial.key === 'pcsk225', last = trace[trace.length - 1];
     el.querySelector('.tp-h1').innerHTML = pcsk ? `The newest frame, bit by bit <small class="mut">${escH(HOW.pcsk225)}</small>`
-      : `The newest second${last ? `: <b>${last.s < 60 ? `${last.s} → ` : ''}${last.b === 'M' ? 'the minute' : last.b === '-' ? 'nothing' : dial.key === 'msf' ? `A ${last.b & 1}, B ${last.b >> 1}` : last.b}</b>` : ''} <small class="mut">${escH(SHAPE[dial.key].unit)} — ${escH(HOW[dial.key])}</small>`;
+      : `The newest second${last ? `: <b>${last.s < 60 ? `${last.s} → ` : ''}${last.b === 'M' ? (dial.key === 'wwvb' ? 'a marker' : 'the minute') : last.b === '-' ? 'nothing' : dial.key === 'msf' ? `A ${last.b & 1}, B ${last.b >> 1}` : last.b}</b>` : ''} <small class="mut">${escH(SHAPE[dial.key].unit)} — ${escH(HOW[dial.key])}</small>`;
     el.querySelector('.tp-h2').innerHTML = pcsk ? 'The last frames <small class="mut">a row each, filled = 1; other = not the time</small>'
       : `The minute, a column a second <small class="mut">${SHAPE[dial.key].lo < -50 ? 'blue up, orange down' : 'bright = the carrier off'}; then what was read, filled = 1, pale = the minute before</small>`;
     if (pcsk) { drawFrame(); drawFrames(); drawBytes(); } else { drawSecond(); drawMinute(); drawFields(); }

@@ -6,8 +6,8 @@
 #   tools/design/station.sh <ionospotter> [spots-dir]
 #
 # Seven bands and every mode are on, and the long-wave time signals, so the
-# page has all its parts; the
-# manager's password is made here, for this run.
+# page has all its parts; the manager's password is made here, for this run.
+# STATION_LOCATOR=EN34 puts it elsewhere (WWVB in MSF's place).
 #
 # Part of IonoSpotter. GPL-3.0-or-later. Copyright (C) 2026 Dan Pech OK1HRA.
 set -uo pipefail
@@ -22,7 +22,7 @@ GP=$(gate_ports 24) || exit 1
 HTTP=$((GP + 1))
 cat > "$T/headless.ini" <<EOF
 [station]
-locator=JN79
+locator=${STATION_LOCATOR:-JN79}
 [radio]
 type=mock
 rate=48000

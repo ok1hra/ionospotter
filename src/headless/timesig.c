@@ -135,6 +135,7 @@ struct _SkimHdTimesig {
   guint    nb;
   Rx      *rx;
   int      at[SKIM_TS_N];               /* the receiver a station is on, −1       */
+  gboolean near[SKIM_TS_N];             /* … one of those had here (skim_timesig_near) */
   SkimTsDec *d[ANTS][SKIM_TS_N];        /* [1]: of a receiver with both antennas  */
   DecUser  du[ANTS][SKIM_TS_N];
   SkimTsState was[ANTS][SKIM_TS_N];
@@ -174,6 +175,25 @@ static double way_km(double la1, double lo1, double la2, double lo2) {
 
 double skim_timesig_way_us(SkimTsId id, double lat, double lon) {
   return 1e6 * way_km(lat, lon, SKIM_TS_STATION[id].lat, SKIM_TS_STATION[id].lon) / C_KM_S;
+}
+
+gboolean skim_timesig_near(SkimTsId id, gboolean have_pos, double lat, double lon) {
+  for (int k = 0; k < SKIM_TS_N; k++) {
+    const SkimTsStation *a = &SKIM_TS_STATION[id], *b = &SKIM_TS_STATION[k];
+    if (fabs(a->hz - b->hz) >= SKIM_TIMESIG_HALF_HZ || (a->lat == b->lat && a->lon == b->lon)) { continue; }
+    if (!have_pos) { return id < (SkimTsId)k; }
+    if (way_km(lat, lon, b->lat, b->lon) < way_km(lat, lon, a->lat, a->lon)) { return FALSE; }
+  }
+  return TRUE;
+}
+
+char *skim_timesig_near_json(gboolean have_pos, double lat, double lon) {
+  GString *o = g_string_new("[");
+  for (int i = 0; i < SKIM_TS_N; i++) {
+    if (skim_timesig_near((SkimTsId)i, have_pos, lat, lon)) { g_string_append_printf(o, "%s\"%s\"", o->len > 1 ? "," : "", SKIM_TS_STATION[i].key); }
+  }
+  g_string_append_c(o, ']');
+  return g_string_free(o, FALSE);
 }
 
 gint64 skim_timesig_raw_us(void) {
@@ -324,9 +344,10 @@ static void on_measure(SkimTsDec *d, const SkimTsMeasure *m, gpointer user) {
 
 /* What a signal comes late by as its second is timed here, and how sure that
  * is: measured against DCF77's phase (docs/TIMESIGNALS.md, "What a signal comes
- * late by"). MSF, RBU and RTZ were not. */
+ * late by"). MSF, RBU and RTZ were not; WWVB roughly, at receivers of others. */
 static const struct { float late_us, sd_us; } SIGNAL[SKIM_TS_N] = {
-  [SKIM_TS_RTZ] = { 0, 300 },     [SKIM_TS_MSF] = { 0, 150 },      [SKIM_TS_RBU] = { 0, 300 },   [SKIM_TS_DCF77] = { 90, 25 },
+  [SKIM_TS_RTZ] = { 0, 300 },     [SKIM_TS_MSF] = { 0, 150 },      [SKIM_TS_WWVB] = { 0, 300 },
+  [SKIM_TS_RBU] = { 0, 300 },     [SKIM_TS_DCF77] = { 90, 25 },
   [SKIM_TS_DCF77P] = { 0, 10 },   [SKIM_TS_ALS162] = { -420, 150 }, [SKIM_TS_PCSK225] = { 5490, 200 },
 };
 
@@ -900,7 +921,8 @@ SkimHdTimesig *skim_hd_timesig_new(const SkimHdTimesigConfig *cfg, guint nb, con
       h->way_us[i] = 1e6 * h->km[i] / C_KM_S;
       h->way_out_us[i] = 1e6 * h->km_out[i] / C_KM_S;
     }
-    for (guint b = 0; b < nb && h->at[i] < 0; b++) {
+    h->near[i] = skim_timesig_near((SkimTsId)i, cfg->have_pos, cfg->lat, cfg->lon);
+    for (guint b = 0; b < nb && h->at[i] < 0 && h->near[i]; b++) {
       if (cfg->band_on[b] && skim_timesig_covers(centres[b], rates[b], s->hz)) { h->at[i] = (int)b; }
     }
     h->pick[i] = ants_of(h, i) > 1 ? NO_PICK : 0;
@@ -967,7 +989,7 @@ static void put_us(GString *o, const char *key, double us, gboolean coarse) {
 /* What each station's seconds are compared with, in a row: the one asked
  * for, or the best there is. */
 static int ref_of(const Row *r, int want) {
-  static const guint8 ORDER[] = { SKIM_TS_DCF77P, SKIM_TS_DCF77, SKIM_TS_MSF, SKIM_TS_ALS162, SKIM_TS_RBU, SKIM_TS_RTZ,
+  static const guint8 ORDER[] = { SKIM_TS_DCF77P, SKIM_TS_DCF77, SKIM_TS_MSF, SKIM_TS_WWVB, SKIM_TS_ALS162, SKIM_TS_RBU, SKIM_TS_RTZ,
                                   SKIM_TS_PCSK225 };
   if (want >= 0) { return cell(r, want)->marks ? want : -1; }
   for (guint i = 0; i < sizeof ORDER; i++) {
@@ -1148,10 +1170,10 @@ char *skim_hd_timesig_scope_json(SkimHdTimesig *h, const char *station, gint64 s
   for (int k = 0; k < SKIM_TS_N && station; k++) { if (!strcmp(station, SKIM_TS_STATION[k].key)) { i = k; } }
   if (i < 0) { return g_strdup("{\"on\":true,\"station\":null}"); }
   const SkimTsStation *s = &SKIM_TS_STATION[i];
-  static const char *const KIND[SKIM_TS_N] = { "level", "level", "level", "level", "code", "phase", "frame" };
+  static const char *const KIND[SKIM_TS_N] = { [SKIM_TS_DCF77P] = "code", [SKIM_TS_ALS162] = "phase", [SKIM_TS_PCSK225] = "frame" };
   GString *o = g_string_new(NULL);
   g_string_append_printf(o, "{\"on\":true,\"now\":%" G_GINT64_FORMAT ",\"station\":\"%s\",\"name\":\"%s\",\"place\":\"%s\",\"hz\":%.1f,"
-                         "\"kind\":\"%s\"", now_us / 1000, s->key, s->name, s->place, s->hz, KIND[i]);
+                         "\"kind\":\"%s\"", now_us / 1000, s->key, s->name, s->place, s->hz, KIND[i] ? KIND[i] : "level");
   g_mutex_lock(&h->lock);
   if (h->at[i] < 0) {
     g_mutex_unlock(&h->lock);
@@ -1238,9 +1260,11 @@ char *skim_hd_timesig_json(SkimHdTimesig *h, guint hours, const char *ref, gbool
     g_free(nm);
   }
   g_string_append(o, "],\"stations\":[");
+  k = 0;
   for (int i = 0; i < SKIM_TS_N; i++) {
     const SkimTsStation *s = &SKIM_TS_STATION[i];
-    g_string_append_printf(o, "%s{\"key\":\"%s\",\"name\":\"%s\",\"place\":\"%s\",\"how\":\"%s\",\"hz\":%.1f,\"rx\":%s", i ? "," : "",
+    if (!h->near[i]) { continue; }
+    g_string_append_printf(o, "%s{\"key\":\"%s\",\"name\":\"%s\",\"place\":\"%s\",\"how\":\"%s\",\"hz\":%.1f,\"rx\":%s", k++ ? "," : "",
                            s->key, s->name, s->place, s->how, s->hz, h->at[i] >= 0 ? "true" : "false");
     if (h->have_pos) {                  /* the way: tens of km, no finer          */
       g_string_append_printf(o, ",\"km\":%.0f,", 10 * rint((coarse ? h->km_out : h->km)[i] / 10));

@@ -52,7 +52,7 @@
 #define MOCK_TIME_OS   8
 static const double MOCK_LATE_US[SKIM_TS_N] = { [SKIM_TS_MSF] = -60, [SKIM_TS_RBU] = 180 };
 /* both antennas: the first deaf to the lowest, the second weaker on the highest */
-static const double MOCK_TIME_A[SKIM_TS_N] = { 0.02, 0.1, 0.3, 0.4, 0, 1, 1 }, MOCK_TIME_B[SKIM_TS_N] = { 1, 1, 1, 1, 0, 0.5, 0.2 };
+static const double MOCK_TIME_A[SKIM_TS_N] = { 0.02, 0.1, 0.1, 0.3, 0.4, 0, 1, 1 }, MOCK_TIME_B[SKIM_TS_N] = { 1, 1, 1, 1, 1, 0, 0.5, 0.2 };
 
 typedef struct {
   SkimIqSource  base;
@@ -98,13 +98,15 @@ static void time_line(MockTime *t) {
 static MockTime *time_new(const SkimHdConfig *c, const SkimHdBand *b, double rate, gint64 now_us) {
   MockTime *t = g_new0(MockTime, 1);
   double lat = 50, lon = 15;
-  if (!skim_hd_voacap_locator(c->locator, &lat, &lon)) { lat = 50; lon = 15; }
+  const gboolean pos = skim_hd_voacap_locator(c->locator, &lat, &lon);
+  if (!pos) { lat = 50; lon = 15; }
   t->rate = rate;
   t->t0_us = now_us;
   t->up = (guint)lrint(rate / 8000);
   for (int i = 0; i < SKIM_TS_N; i++) {
     const double f = SKIM_TS_STATION[i].hz - b->centre_hz, w = 2 * G_PI * f / rate;
-    if (i == SKIM_TS_DCF77P || fabs(f) > 0.49 * rate) { continue; }     /* DCF77's own signal carries it */
+    /* DCF77's own signal carries its phase; of two on one frequency the one a receiver there has */
+    if (i == SKIM_TS_DCF77P || fabs(f) > 0.49 * rate || !skim_timesig_near((SkimTsId)i, pos, lat, lon)) { continue; }
     t->sy[i] = skim_ts_synth_new((SkimTsId)i);
     t->late[i] = 1e-6 * (skim_timesig_way_us((SkimTsId)i, lat, lon) + MOCK_LATE_US[i]);
     t->turn[i][0] = 1;

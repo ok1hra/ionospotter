@@ -23,7 +23,7 @@ signatures: a question with one gets the plain answer.
 | field | value |
 |---|---|
 | stratum | 1: a radio clock. 0 with leap 3 and `INIT` while there is no clock |
-| reference | `DCF`, `MSF`, `TDF` (ALS162), `RBU`, `RTZ`, `PCSK`: the station that weighs the most |
+| reference | `DCF`, `MSF`, `WWVB`, `TDF` (ALS162), `RBU`, `RTZ`, `PCSK`: the station that weighs the most |
 | root dispersion | 3 σ of the averaged clock — it grows while no station is measured |
 | reference time | the last measured minute's middle |
 | leap | 1 on the day whose end has a leap second, once the stations announce it |

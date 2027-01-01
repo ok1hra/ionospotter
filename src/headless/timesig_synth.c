@@ -12,7 +12,7 @@
 struct _SkimTsSynth {
   SkimTsId id;
   gint64   minute;                      /* the one a[], b[] are for, −1 = none    */
-  guint8   a[60], b[60];
+  guint8   a[60], b[60];                /* WWVB's b[]: its phase code             */
   gint8    chip[512];
   gint64   slot;                        /* PCSK225: the 3 s frame[] is for        */
   guint8   frame[12];
@@ -52,7 +52,7 @@ static gboolean eu_summer(gint64 utc) {
 }
 
 int skim_ts_synth_offset(SkimTsId id, gint64 utc) {
-  return id == SKIM_TS_RBU || id == SKIM_TS_RTZ ? 180 : (id == SKIM_TS_MSF ? 0 : 60) + (eu_summer(utc) ? 60 : 0);
+  return id == SKIM_TS_RBU || id == SKIM_TS_RTZ ? 180 : id == SKIM_TS_WWVB ? 0 : (id == SKIM_TS_MSF ? 0 : 60) + (eu_summer(utc) ? 60 : 0);
 }
 
 /* n decimal digits' bits of v at b[at …]: weights in order w */
@@ -67,7 +67,65 @@ static guint8 parity(const guint8 *b, guint from, guint to) {
   return p;
 }
 
+/* WWVB, the minute it names being its own: the amplitude's code, and the
+ * phase's as NIST's Enhanced WWVB Broadcast Format 1.01 has it. */
+static void wwvb_make(SkimTsSynth *s, gint64 utc) {
+  static const guint8 DOWN[] = { 80, 40, 20, 10, 8, 4, 2, 1 };
+  GDateTime *t = g_date_time_new_from_unix_utc(utc);
+  const guint y = (guint)g_date_time_get_year(t), yd = (guint)g_date_time_get_day_of_year(t);
+  const guint mo = (guint)g_date_time_get_month(t);
+  guint8 *a = s->a, *b = s->b, v[8];
+  memset(a, 0, 60);
+  memset(b, 0, 60);
+  put(v, 0, (guint)g_date_time_get_minute(t), DOWN + 1, 7);
+  memcpy(a + 1, v, 3);
+  memcpy(a + 5, v + 3, 4);
+  put(v, 0, (guint)g_date_time_get_hour(t), DOWN + 2, 6);
+  memcpy(a + 12, v, 2);
+  memcpy(a + 15, v + 2, 4);
+  a[22] = yd >= 200;
+  a[23] = yd / 100 % 2;
+  put(v, 0, yd % 100, DOWN, 8);
+  memcpy(a + 25, v, 4);
+  memcpy(a + 30, v + 4, 4);
+  a[37] = 1;                            /* DUT1 −0.1 s                            */
+  a[43] = 1;
+  put(v, 0, y % 100, DOWN, 8);
+  memcpy(a + 45, v, 4);
+  memcpy(a + 50, v + 4, 4);
+  a[55] = y % 4 == 0;
+  a[57] = a[58] = mo > 3 && mo < 11;    /* the summer time, near enough           */
+  a[0] = 2;
+  for (guint i = 9; i < 60; i += 10) { a[i] = 2; }
+  g_date_time_unref(t);
+  static const guint8 SYNC[13] = { 0, 0, 1, 1, 1, 0, 1, 1, 0, 1, 0, 0, 0 };
+  static const guint8 PAR[5][15] = { { 23, 21, 20, 17, 16, 15, 14, 13, 9, 8, 6, 5, 4, 2, 0 }, { 24, 22, 21, 18, 17, 16, 15, 14, 10, 9, 7, 6, 5, 3, 1 },
+                                     { 25, 23, 22, 19, 18, 17, 16, 15, 11, 10, 8, 7, 6, 4, 2 }, { 24, 21, 19, 18, 15, 14, 13, 12, 11, 7, 6, 4, 3, 2, 0 },
+                                     { 25, 22, 20, 19, 16, 15, 14, 13, 12, 8, 7, 5, 4, 3, 1 } };
+  const guint32 n = (guint32)((utc - 946684800) / 60);    /* minutes since 2000 */
+  memcpy(b, SYNC, 13);
+  for (guint k = 0; k < 5; k++) {
+    for (guint i = 0; i < 15; i++) { b[17 - k] ^= (n >> PAR[k][i]) & 1; }
+  }
+  guint at = 18;
+  for (int i = 25; i >= 0; i--, at++) {
+    if (at == 19 || at == 29 || at == 39) { at++; }
+    b[at] = (n >> i) & 1;
+  }
+  b[19] = n & 1;
+  static const guint8 LS[2][5] = { { 0, 1, 0, 0, 0 }, { 0, 0, 0, 1, 1 } };
+  const guint8 *ls = LS[a[58]];
+  b[47] = ls[0];
+  b[48] = ls[1];
+  memcpy(b + 50, ls + 2, 3);
+  memcpy(b + 53, "\0\1\1\0\1\1", 6);
+}
+
 static void minute_make(SkimTsSynth *s, gint64 utc) {     /* the minute beginning at utc */
+  if (s->id == SKIM_TS_WWVB) {
+    wwvb_make(s, utc);
+    return;
+  }
   const gint64 next = utc + 60;
   const int off = skim_ts_synth_offset(s->id, next);
   GDateTime *t = g_date_time_new_from_unix_utc(next + 60 * off);
@@ -203,6 +261,10 @@ void skim_ts_synth_at(SkimTsSynth *s, gint64 utc, double t, double out[2]) {
   switch (s->id) {
     case SKIM_TS_MSF:
       if (j == 0 ? t < 0.5 : t < 0.1 || (t < 0.2 && s->a[j]) || (t >= 0.2 && t < 0.3 && s->b[j])) { level = 0; }
+      break;
+    case SKIM_TS_WWVB:                  /* turned round from 0.1 s on, up to 0.1 s into the next one; second 59 is a 0 */
+      if (t < (s->a[j] == 2 ? 0.8 : s->a[j] ? 0.5 : 0.2)) { level = 0.1413; }
+      if (t < 0.1 ? j && s->b[j - 1] : s->b[j]) { level = -level; }
       break;
     case SKIM_TS_DCF77: {
       if (j < 59 && t < (s->a[j] ? 0.2 : 0.1)) { level = 0.15; }
