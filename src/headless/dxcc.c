@@ -25,7 +25,7 @@
 
 #define RES "/ionospotter/web/map/"
 #define RES_CONT "/ionospotter/web/cont.js"
-#define LOCATE_REV "locate 2026-12-26"   /* in the signature: this file's own logic */
+#define LOCATE_REV "locate 2027-01-01"   /* in the signature: this file's own logic */
 
 typedef struct { char *prefix, *name, *also; double lat, lon; } Dxcc;
 
@@ -274,33 +274,15 @@ static gboolean area_tag(const char *x) {
   return !*c && c - x >= 3 && !g_hash_table_contains(pfx, x);
 }
 
-static const Dxcc *locate(const char *call) {
-  load_once();
-  if (!g_hash_table_size(pfx)) { return NULL; }
-  char *up = g_ascii_strup(call, -1);
-  char **parts = g_strsplit(up, "/", -1);
-  const char *base = "";
-  guint at = 0;   /* the non-empty parts before this one */
-  for (char **p = parts; *p; p++) {
-    const char *x = *p;
-    if (!*x) { continue; }
-    const gboolean after = at++ > 0;
-    /* what only says how it is operated, or where in its own country, is
-     * no country: /P, /QRP, /digits anywhere (/4, /250); after the first
-     * part also /MM, /AM (before it MM is Scotland, AM Spain: MM/OZ2I —
-     * Dan, 2026-12-26), any single character, /LH, three letters or
-     * more (/QRPP, /BCN, /LGT) — K/SM5U is the USA, SM5U/K Sweden (Dan,
-     * 2026-12-22) — and a digit with two letters or more that is no label
-     * (America 250's W1AW/1NH, /8MI: 8M had made it Japan; Dan, 2026-12-24) */
-    if (strcmp(x, "P") == 0 || strcmp(x, "QRP") == 0 || digits(x) ||
-        (after && (!x[1] || strcmp(x, "MM") == 0 || strcmp(x, "AM") == 0 || strcmp(x, "LH") == 0 || letters3(x) || area_tag(x)))) {
-      continue;
-    }
-    /* a portable call's country is its shorter part: 9A/OK1XYZ and
-     * OK1XYZ/9A are Croatia (Dan, 2026-11-27) — the first of the shortest,
-     * as map.js's stable sort */
-    if (!*base || strlen(x) < strlen(base)) { base = x; }
-  }
+/* two letters that are no DXCC's own prefix (NP, PK, NC, AE): after a call
+ * they say nothing of a country, though a call may begin so — EA6AOY/NP was
+ * the USA (Dan, 2027-01-01); /OE, /DL, /PA are labels and stay */
+static gboolean letters2_no_label(const char *x) {
+  return g_ascii_isupper(x[0]) && g_ascii_isupper(x[1]) && !x[2] && !g_hash_table_contains(pfx, x);
+}
+
+/* one part's DXCC */
+static const Dxcc *part_land(const char *base) {
   /* normalize: A-Z, 0-9 and / only */
   GString *b = g_string_new(NULL);
   for (const char *c = base; *c; c++) {
@@ -322,6 +304,47 @@ static const Dxcc *locate(const char *call) {
     g_free(canon);
   }
   g_string_free(b, TRUE);
+  return d;
+}
+
+static const Dxcc *locate(const char *call) {
+  load_once();
+  if (!g_hash_table_size(pfx)) { return NULL; }
+  char *up = g_ascii_strup(call, -1);
+  char **parts = g_strsplit(up, "/", -1);
+  guint at = 0;   /* the non-empty parts before this one */
+  const char *first = NULL;
+  for (char **p = parts; *p; p++) {
+    char *x = *p;
+    if (!*x) { continue; }
+    const gboolean after = at++ > 0;
+    if (!after) { first = x; }
+    /* what only says how it is operated, or where in its own country, is
+     * no country: /P, /QRP, /digits anywhere (/4, /250); after the first
+     * part also /MM, /AM (before it MM is Scotland, AM Spain: MM/OZ2I —
+     * Dan, 2026-12-26), any single character, /LH, three letters or
+     * more (/QRPP, /BCN, /LGT) — K/SM5U is the USA, SM5U/K Sweden (Dan,
+     * 2026-12-22) —, a digit with two letters or more that is no label
+     * (America 250's W1AW/1NH, /8MI: 8M had made it Japan; Dan, 2026-12-24)
+     * and two letters that are none */
+    if (strcmp(x, "P") == 0 || strcmp(x, "QRP") == 0 || digits(x) ||
+        (after && (!x[1] || strcmp(x, "MM") == 0 || strcmp(x, "AM") == 0 || strcmp(x, "LH") == 0 || letters3(x) || area_tag(x) || letters2_no_label(x)))) {
+      *x = 0;     /* out */
+    }
+  }
+  /* a portable call's country is its shorter part: 9A/OK1XYZ and OK1XYZ/9A
+   * are Croatia (Dan, 2026-11-27) — the first of the shortest, as map.js's
+   * stable sort; one after the call that gives none leaves the call its own
+   * (JR2JWI/2K), one before it does not (T2/OM2X is no Slovak) */
+  const Dxcc *d = NULL;
+  for (;;) {
+    char *base = NULL;
+    for (char **p = parts; *p; p++) {
+      if (**p && (!base || strlen(*p) < strlen(base))) { base = *p; }
+    }
+    if (!base || (d = part_land(base)) || base == first) { break; }
+    *base = 0;
+  }
   g_strfreev(parts);
   g_free(up);
   return d;

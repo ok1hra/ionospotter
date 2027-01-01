@@ -86,11 +86,20 @@ const SkMap = (() => {
     // at all, /LH and /LGT Norway) — and a digit with two letters or more that is
     // no label (America 250's W1AW/1NH, /8MI — 8M had made it Japan; a prefix is a
     // digit and one letter, 9A, or ends in a digit, 3B8; 3DA, eSwatini's, stays —
-    // Dan, 2026-12-24). dxcc.c's locate() is the same.
-    const parts = String(call).toUpperCase().split('/').filter((x) => x)
-      .filter((x, i) => !/^(P|QRP|\d+)$/.test(x) &&
-        !(i > 0 && (/^(.|LH|MM|AM|[A-Z]{3,})$/.test(x) || (/^\d[A-Z]{2,}$/.test(x) && !PFX[x]))));
-    const base = parts.sort((a, b) => a.length - b.length)[0] || '';
+    // Dan, 2026-12-24) — and two letters that are no DXCC's own prefix: /OE is Austria,
+    // but /NP, /PK (a park), /NC, /AE, /MI say nothing of a country, though a call may begin
+    // so (Dan, 2027-01-01: EA6AOY/NP was the USA). A part after the call that gives no
+    // country leaves the call its own (JR2JWI/2K had none); one before it does not (T2/OM2X
+    // is no Slovak). dxcc.c's locate() is the same.
+    const all = String(call).toUpperCase().split('/').filter((x) => x), parts = all.filter((x, i) => !/^(P|QRP|\d+)$/.test(x) &&
+      !(i > 0 && (/^(.|LH|MM|AM|[A-Z]{3,})$/.test(x) || (/^(\d[A-Z]{2,}|[A-Z]{2})$/.test(x) && !PFX[x]))));
+    for (const p of parts.sort((a, b) => a.length - b.length)) {
+      const d = partLand(p);
+      if (d || p === all[0]) return d;
+    }
+    return null;
+  }
+  function partLand(base) {                        // one part's DXCC (locate)
     const norm = base.replace(/[^A-Z0-9/]/g, '');
     const terr = usTerritory(norm);
     if (terr && PFX[terr]) return PFX[terr];
