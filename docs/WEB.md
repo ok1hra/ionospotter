@@ -559,7 +559,10 @@ advanced settings hides.
   0; the tile is "Web port and console"), `[mqtt] enabled` (a broker),
   `[inbox] enabled`, `[db] enabled`, `[db] analysis` (on), `[record]
   enabled` (bands); `[access] enabled` (on; off = no seats). Gate
-  `config`.
+  `config`. A tile the form as it stands cannot use is `.tile-na`: its switch
+  and fields disabled, the values kept and saved as they are, a `.tile-live`
+  line saying why — Fast receivers, while Stream is not `skrs-fast`
+  (`fastShow`; 2027-01-01, Dan).
 - **A new spotter** (no `[feed] call`): the setup guide opens by itself
   once a visit (`wzAuto` in `fillSettings`), and a manager's newly opened
   page goes straight to Settings once a browser tab (sessionStorage

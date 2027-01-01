@@ -228,6 +228,14 @@ export const SCENES = {
       await pause(1500);
       await p.eval("rpRender(); document.querySelector('#rp-card').scrollIntoView()");
     } },
+  // the fast receivers' tile over a bitstream without them: dimmed, nothing to change, and why
+  'set-fastrx': { views: MAIN, ready: "document.querySelector('#fastrx-card.tile-na #fastrx-why:not([hidden])') && document.querySelector('[name=\"fastrx.enabled\"]').disabled", wait: 500,
+    run: async (p) => {
+      await settings('receiver')(p);
+      await p.eval(`for (const [n, v] of [['radio.type', 'hpsdr-p1'], ['rp.stream', 'skrs']]) { const e = document.querySelector('[name="' + n + '"]'); e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); }`);
+      await pause(800);
+      await p.eval("document.querySelector('#fastrx-card').scrollIntoView({ block: 'center' })");
+    } },
   'set-bands': { views: MAIN, full: true, ready: "document.querySelector('#band-rows tr')", run: settings('bands') },
   // the time signals' band on both antennas: its antenna's choice, no Φ in the board's diagram, no way of combining asked
   'set-lf-ab': { views: MAIN, ready: "document.querySelector('#band-rows tr[data-seg=LF] [data-k=input]').value === '12'", wait: 500,

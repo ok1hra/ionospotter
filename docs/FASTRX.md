@@ -33,7 +33,11 @@ slots.
   taken. The spotter's bands are never cut for a fast receiver.
 - **Who may tune one is a setting** (Dan): `[fastrx] access = manager | lan |
   visitors`, default `lan`; `[fastrx] enabled` (default on) = whether the
-  page offers them at all (Settings → Receiver → Fast receivers).
+  page offers them at all (Settings → Receiver → Fast receivers). The tile
+  takes a change only while the form's Stream is `skrs-fast` and says so
+  otherwise (Dan, 2027-01-01; before, the switch stood on over a 24-slot
+  board and did nothing). It goes by the form, not by what the board runs,
+  so the stream and the switch are set and saved together.
   status.json `fastrx` carries the receivers to whoever may tune one (null
   to everyone else); while it is there the menu's **Fast RX ↗**
   (`#nav-fastrx`) and a ⚡ beside a CW or RTTY spot's speaker in the DX

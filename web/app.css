@@ -800,6 +800,9 @@ legend .mut, legend small { font-size: var(--type-label-size); font-weight: var(
 /* a tile switched off: its fields dimmed, kept (Dan, 2026-12-04) */
 /* (.tile-live: what still works then, and turns the tile on) */
 #settings fieldset.tile-off > :not(legend):not(.tile-sw):not(.tile-live):not([data-pano-raw]) { opacity: .45; }
+/* a tile that cannot be used as the form stands: its switch dimmed too, a .tile-live line says why */
+#settings fieldset.tile-na > .tile-sw { opacity: .45; cursor: default; }
+#settings fieldset.tile-na :disabled { opacity: 1; cursor: default; }
 #settings small { font-size: var(--type-label-size); line-height: var(--type-label-line); letter-spacing: var(--track-label); color: var(--text-2); }
 #settings fieldset > :last-child { margin-bottom: 0; }
 .bands-edit input[type=text], .bands-edit input:not([type]) { width: 7em; }
