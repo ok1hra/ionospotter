@@ -1720,19 +1720,19 @@
       <label class="wz-opt"><input type="radio" name="wz-share" value="1"> <b>Yes</b> — e.g. CW Skimmer Server or an SDR program
         <small>this spotter then keeps to the board's first IP (8 receivers) and leaves the second one to it</small></label>
       <label class="wz-opt"><input type="radio" name="wz-share" value="0" checked> <b>No</b> — the board is this spotter's
-        <small>both IPs, 16 receivers; with more bands than that, IonoSpotter's own bitstream (24, each its own width)</small></label>
+        <small>IonoSpotter's own bitstream can then run on it (24 receivers, each its own width), or Pavel Demin's 16 on both IPs</small></label>
     </section>
     <section class="wz-step" data-step="stream" hidden>
       <h3>Which receiver on the Red Pitaya?</h3>
-      <label class="wz-opt" id="wz-p1-l"><input type="radio" name="wz-stream" value="p1" checked> <b id="wz-p1-name">Pavel Demin's original</b> (HPSDR Protocol 1) <span class="rec" id="wz-rec-p1">recommended</span>
-        <small id="wz-p1-sub">nothing to install — the Red Pitaya as it comes; 8 receivers on each of its two IPs (16; at 384 kHz 4 each), one width for
-          every band; another program can take the second IP</small></label>
-      <label class="wz-opt" id="wz-skrs-l"><input type="radio" name="wz-stream" value="skrs"> <b>IonoSpotter's own bitstream</b> <span class="rec" id="wz-rec-skrs" hidden>recommended</span>
+      <label class="wz-opt" id="wz-skrs-l"><input type="radio" name="wz-stream" value="skrs" checked> <b>IonoSpotter's own bitstream</b> <span class="rec" id="wz-rec-skrs">recommended</span>
         <small><span id="wz-skrs-n">24</span> receivers ("slots"), each band its own width (48–384 kHz) and either antenna; a band IonoSpotter does not use now
           costs the board nothing; the ADC's levels and clipping in Statistics. It has to be installed on the board once: the guide does it at its end (the root password once, never kept);
           <i>Uninstall</i> in Settings → Receiver puts <span id="wz-skrs-back">Pavel Demin's receiver</span> back</small></label>
       <label class="wz-opt" id="wz-fast-l"><input type="radio" name="wz-stream" value="skrs-fast"> <b>IonoSpotter's own bitstream with the fast receivers</b>
         <small id="wz-fast-sub"></small></label>
+      <label class="wz-opt" id="wz-p1-l"><input type="radio" name="wz-stream" value="p1"> <b id="wz-p1-name">Pavel Demin's original</b> (HPSDR Protocol 1)
+        <small id="wz-p1-sub">nothing to install — the Red Pitaya as it comes; 8 receivers on each of its two IPs (16; at 384 kHz 4 each), one width for
+          every band; another program can take the second IP</small></label>
       <p class="mut small" id="wz-stream-note"></p>
     </section>
     <section class="wz-step" data-step="bands" hidden>

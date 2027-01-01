@@ -681,10 +681,13 @@ own. `wzOpen` reads the form into it; its steps (`WZ_STEPS`):
 - **ant** — one or two antennas, their names, phasing yes or no;
 - **share** — the board shared with another program, asked only where the
   board has a second IP to leave it (the 122.88-16 on Pavel's receiver);
-- **stream** — the board's own receiver, IonoSpotter's own bitstream or
-  the same with the fast receivers (asked since 2026-11-30, Dan: the guide
-  had chosen it by itself); the bitstream only while the board is not
-  shared;
+- **stream** — IonoSpotter's own bitstream, the same with the fast
+  receivers, the board's own receiver, in this order (asked since 2026-11-30,
+  Dan: the guide had chosen it by itself). The first is the one recommended
+  and what a new spotter (no callsign yet) has chosen in advance (Dan,
+  2027-01-01; before, the original while the bands fitted it); a running one
+  keeps its own. The bitstream only while the board is not shared: then the
+  board's own receiver is chosen, and the choice before comes back with *No*;
 - **bands** and their width — on SKRS each band as wide as its CW and
   digital part (`WZ_FIT`, the rates of FPGA.md "Why"), its centre from the
   band's low edge; or one width for all;

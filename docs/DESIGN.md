@@ -138,7 +138,7 @@ width in a media query.
 | **Data table** (`.grid`) | head `--layer-2`, label size strong; rows `--row` (live) or 32; a line between rows; **numbers right, words left, the head as its column**; `tabular-nums` |
 | **The best of a table** (`.ts-best`, `.ts-tag`) | the row on `--accent-soft` with a blue edge, and the word *best* by its name: the one the station itself chose, not one that was picked (`--selected`) |
 | **The one clock** (`.ts-big`, `.ts-sure`) | `--type-clock`; `--ok` while it is measured, `--warn` while it goes on without a station, else `--text`, the words beside it say the same; how sure it is in `--type-figure` strong under it |
-| **Tag** (`.fchip`, `.lg-tag`) | `--radius-tag`; yellow while it says that something is hidden; its × removes it |
+| **Tag** (`.fchip`, `.lg-tag`, `.rec`) | `--radius-tag`; yellow while it says that something is hidden; its × removes it. *recommended* (`.rec`): dark on solid `--ok`, since it stands on a chosen row too |
 | **Menu, tip** | `--layer-2`, `--shadow-menu`, `--z-menu` |
 | **Palette** (`.rtty-pal`, `.ft8-pal`) | one frame for all: a head with the mode in its colour, its tools, gear and close; `--z-float` |
 | **Dialog** (`dialog.about`) | title `--type-title`, close at the corner, the finishing step bottom right; a phone gives it the whole width |
