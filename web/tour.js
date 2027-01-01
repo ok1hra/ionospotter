@@ -97,7 +97,7 @@ const Tour = (() => {
     // the manager's Settings: a step with "pane" stands on that tab of the settings
     settings: [
       { sel: '#set-tabs', t: 'Seven tabs, seven questions',
-        x: '<b>Station</b>: who you are — the call, the locator, the antennas\' names. <b>Receiver</b>: the Red Pitaya. <b>Bands &amp; modes</b>: which bands, on which antenna, decoding what and when. <b>Decoders</b>: how. <b>Spots out</b>: where the spots go, and which calls never do. <b>Visitors</b>: who may look. <b>System</b>: the machine. A dot on a tab is an edit not saved yet, a red one a field that is not right.' },
+        x: '<b>Station</b>: who you are — the call, the locator, the antennas\' names. <b>Receiver</b>: the Red Pitaya. <b>Bands &amp; modes</b>: which bands, on which antenna, decoding what and when. <b>Decoders</b>: how. <b>Spots out</b>: where the spots go, and which calls never do. <b>Visitors</b>: who may look. <b>System</b>: the machine. Apart from them <b>Log</b>: what the program wrote, nothing to set. A dot on a tab is an edit not saved yet, a red one a field that is not right.' },
       { sel: '#wz-open', t: 'The setup guide',
         x: 'A few plain questions — your call, the receiver, the antennas, the bands, what to decode — and the guide fills the tabs in. Its last step saves and starts, or only fills in for you to look over. Run it again at any time: it starts from what is set now.' },
       { sel: '.set-find', t: 'Find a setting',
@@ -214,12 +214,13 @@ const Tour = (() => {
   }
   function next() { if (i >= steps.length - 1) end(); else go(i + 1); }
   function start(page) {
+    prevPane = paneOpen();
+    if (page === 'settings' && prevPane === 'log') openPane('station');   // the Log has none of the steps' parts
     // the parts this page shows now
     steps = (STEPS[page] || []).filter(offered);
     if (!steps.length) return;
     if (!el) build();
     prevFocus = document.activeElement;
-    prevPane = paneOpen();
     el.hidden = false;
     document.body.classList.add('touring');
     go(0);

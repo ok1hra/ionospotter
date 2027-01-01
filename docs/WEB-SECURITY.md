@@ -93,7 +93,7 @@ is the kernel's choice, bound to this PC's address towards the board only;
 nothing is ever answered. A datagram counts only with this run's token (128
 random bits, given to the agent over ssh), at most 2 kB is read of one, and
 control bytes never reach the file or the log. The lines hold LAN addresses:
-they are shown in the manager's Log tab alone.
+they are shown in the manager's Settings → Log alone.
 
 ## The shared IQ
 
@@ -270,7 +270,7 @@ proxy said it forwarded for (its word, never used for a decision), the
 waterfall windows and audio frequencies watched for 10 s or more;
 `visitors-failed.tsv` — time, address, forwarded-for, what was typed
 (control characters escaped, 32 characters at most), why. The sign-in form
-tells the visitor what is logged. Managers read both in the Log tab
+tells the visitor what is logged. Managers read both in Settings → Log
 (`/api/visitors`). Since 2026-11-21 (Dan) Statistics lists the visitors
 under its table from the same endpoint, by who asks: at home (a manager, an
 address in free_from without a proxy) the whole log — addresses, what was
@@ -286,7 +286,7 @@ call and its /P forms (`visTopRows` in app.js; Dan, 2026-12-07).
 | | viewer | manager |
 |---|---|---|
 | Status (map, DX cluster, bands), Statistics, Waterfall with audio | yes | yes |
-| Settings and Log — in the menu and in the page's HTML | no (cut out on the server) | yes |
+| Settings, the Log in it — in the menu and in the page's HTML | no (cut out on the server) | yes |
 | `GET /api/config`, `/api/log`, `/api/spotters`, `/api/skimsrv` (CW Skimmer's band keys from its SkimSrv.ini on this PC — never its [User]), `/api/update` (the running AppImage's path, the update state), `/api/redpitaya` (the managed board: its addresses, what it runs, the agent's status), `/api/goodcalls` (how many good calls the list and the file add, the database's size; `?text=1` the file itself, for the setup's export), `/api/speedtest` (the last connection test: speeds, M-Lab's server town), `/api/ppm` (the clock against the RBN: the pairs and the ppm found), `/api/radios` (the Red Pitayas a broadcast finds on the LAN: their addresses — 1 s on the main loop) | 403 | yes |
 | every `POST` (config, import, restart, rollback, DeepCW fetch, `/api/v4bench` (the CW v4 compute check), `/api/update`: check, install, back to the kept version; `/api/redpitaya`: connect, install, uninstall, inputs; `/api/phase`: a phased band's combiner mode, live — the waterfall's Φ, for decoding too; `/api/goodcalls`: the good-calls file's text — the body 1 MB at most, as every manager's POST, the page says so before it sends —, callsigns only taken, or remove=1; `/api/ppm`: the clock's measurement started or stopped — it logs in to the RBN's telnet under `[feed] call`; `/api/share`: `stop=addr:port`, a program's stream of the shared IQ ended; `/api/speedtest`: a connection test with M-Lab's ndt7, one at a time — it reaches the internet, so managers only; `/api/aprsis`: the APRS-IS passcode, `pass=` digits only, taken only when it is the login call's — kept in `<state>/aprsis.pass` (0600), never in the config, never sent back, `remove=1` forgets it; `/api/ohfd_org`: ohfd.org's ownership token, `token=` 8–128 printable characters without a space — kept in `<state>/ohfd_org.token` (0600), never in the config, never sent back, `remove=1` forgets it) | 403 | yes |
 | `GET /api/ohf/saved?day=YYYYMMDD` (the OHF messages kept that day: their texts, the files' names and sizes), `/api/ohf/file?path=files/<day>/<name>` (a kept file's bytes) — what strangers sent over the air, kept on this disk (Dan, 2026-12-11: "jen manažer"). The file goes out as `application/octet-stream`, `Content-Disposition: attachment` with its name cut to letters, digits, `.-_`, `Content-Security-Policy: sandbox`, `no-store`; the path must be `files/` + a day of 8 digits + one name without `/` or a leading dot, read inside the OHF directory only (ohf.c `skim_hd_ohf_file`; gate `ohf-product`: `../` refused). The file's name the sender gave is never a path here: it is saved as `HHMMSS-<sender>-<name, cut as above>` | 403 | yes |

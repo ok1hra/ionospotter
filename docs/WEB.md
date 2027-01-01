@@ -59,7 +59,7 @@ read it before touching a stylesheet or the page's HTML** (the skill
 - **Every endpoint keeps WEB-SECURITY.md's rules.** HTML for the manager
   only stands in `index.html` between `<!--admin-->` and `<!--/admin-->`:
   `serve_static` (web.c) cuts those parts out for everyone else, so a
-  viewer never gets Settings or Log, not even hidden. A manager's endpoint
+  viewer never gets Settings or its Log, not even hidden. A manager's endpoint
   is never gzipped (BREACH — "Compression" there).
 - **About** (`#about`, for everyone) names the authors and the decoders;
   README's Credits names every licence. A new decoder or vendored file
@@ -74,7 +74,7 @@ read it before touching a stylesheet or the page's HTML** (the skill
 
 | file | what it holds |
 |---|---|
-| `web/index.html` | the page: header, Status, Statistics, Waterfall, Settings (seven panes), the dialogs (`#about`, `#brand-card`, `#save-sum`, `#mgr`, `#wizard`, `#inbox`, `#prop-pal` …) |
+| `web/index.html` | the page: header, Status, Statistics, Waterfall, Settings (seven panes and the Log), the dialogs (`#about`, `#brand-card`, `#save-sum`, `#mgr`, `#wizard`, `#inbox`, `#prop-pal` …) |
 | `web/app.js` | everything not below: polling, the header, the ladder (`renderStatus`), the low window, Statistics, Settings, the guide, the coach marks |
 | `web/ladder.js` | the bands' table's parts the server's page has too: the modes' order, the eyes and their menu, the filters' chips, the continents' heat map. It runs before `app.js`, in one scope with it |
 | `web/aprs.js` | `SkAprs`: a message the igate passed on read for Statistics → Passed on, and its links to aprs.fi, SondeHub and ohfd.org ([IGATE.md](IGATE.md), gate `aprs-js`) |
@@ -529,6 +529,13 @@ filters → spots; network → visitors); the pane open is kept in
 sessionStorage `ionospotter-settab` (`showPane`); a pane with nothing but
 advanced settings hides.
 
+- **The Log** (`data-pane="log"`, `logRefresh`; 2027-01-02, Dan; a page of its
+  own in the menu before): the last in the list, a space apart, because nothing
+  is set there. So no Save under it (`#set-actions` hides), no field of it in
+  Find a setting but the Log itself, and the bar over unsaved changes leads from
+  it to the part with the change (`paneSettings`). Read every poll while it is
+  open.
+
 - **Find a setting** (`SetFind` in app.js, `#set-find`; Dan, 2026-12-29):
   pieces of a name in any order, without accents or case; the name counts
   first, then the ini's key, the tile and the tab, the choices of a list, the
@@ -654,7 +661,7 @@ come from three places (all retaken 2026-12-26 in the new design):
   contest of the golden gate) played as a Red Pitaya; the caption says so.
 
 Before a picture goes in, look at it: a locator of 4 characters at most, no
-visitor's call or address, never the Log tab.
+visitor's call or address, never Settings → Log.
 
 The presentation page's pictures (`docs/site/`, `docs/index.html`) come from
 the same places: Status, the phasing history and panel, the CW palette and

@@ -318,7 +318,7 @@ function show(name) {
   panoSync();                                           // the question about the Panorama: on Status only
 }
 for (const b of document.querySelectorAll('nav button[data-tab]')) b.addEventListener('click', () => show(b.dataset.tab));
-// a phone: the pages along the bottom, the rest of them (Fast RX, Log, the tour, About …) under More
+// a phone: the pages along the bottom, the rest of them (Fast RX, the tour, About …) under More
 function navMore(open) {
   $('#nav').classList.toggle('more', open);
   $('#nav-more').setAttribute('aria-expanded', String(open));
@@ -1133,7 +1133,7 @@ function renderStatus(d) {
         `<td>${fmt(w.mbps, 1)}</td><td class="${w.dropped ? 'bad' : ''}">${fmt(w.dropped)}</td><td>${fmt(w.spots)}</td>` +
         `${((c) => c ? `<td title="${esc(c.tip)}">${c.text}</td>` : '<td>–</td>')(w.status && cpuLoad(w.status, true))}` +
         wcell(w) + (hasDl ? dlCell(w) : '') +
-        `<td>${$('#tab-log') ? `<a href="#" class="wlog" data-worker="${esc(w.name)}" title="the worker's log, here (Log)">log</a>` : ''}</td></tr>`).join('');
+        `<td>${$('#log') ? `<a href="#" class="wlog" data-worker="${esc(w.name)}" title="the worker's log, here (Settings → Log)">log</a>` : ''}</td></tr>`).join('');
   }
   const peers = d.peers || [];
   $('#card-peers').hidden = !peers.length;   // Statistics → Peers (Dan, 2026-12-17)
@@ -1497,7 +1497,7 @@ async function updAction(action) {
     await new Promise((r) => setTimeout(r, 1000));
   }
 }
-on('#hdr-update', 'click', (e) => { e.preventDefault(); show('settings'); setTimeout(() => $('#upd') && $('#upd').scrollIntoView({ block: 'center' }), 200); });
+on('#hdr-update', 'click', (e) => { e.preventDefault(); show('settings'); showPane('system'); setTimeout(() => $('#upd') && $('#upd').scrollIntoView({ block: 'center' }), 200); });
 loadUpd();
 setInterval(loadUpd, 10 * 60 * 1000);
 
@@ -3743,6 +3743,7 @@ const PANE_WAS = { radio: 'receiver', rp: 'receiver', decoding: 'decoders', digi
   filters: 'spots', network: 'visitors' };
 const paneName = (n) => PANE_WAS[n] || n || 'station';
 let setPane = (() => { try { return paneName(sessionStorage.getItem('ionospotter-settab')); } catch (e) { return 'station'; } })();
+let setLast = setPane === 'log' ? 'station' : setPane;      // the last part with settings on it: the Log has none
 const paneShown = (b) => b && getComputedStyle(b).display !== 'none';
 function showPane(name) {
   name = paneName(name);
@@ -3754,7 +3755,18 @@ function showPane(name) {
   for (const x of btns) { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', String(x === b)); }
   for (const p of document.querySelectorAll('#settings .set-pane')) p.hidden = p.dataset.pane !== setPane;
   try { sessionStorage.setItem('ionospotter-settab', setPane); } catch (e) { /* private window */ }
+  if (setPane !== 'log') setLast = setPane;
+  $('#set-actions').hidden = setPane === 'log';      // nothing to save there
+  const row = $('#set-tabs'), r = row.getBoundingClientRect(), t = b.getBoundingClientRect();
+  if (t.left < r.left || t.right > r.right) row.scrollLeft += t.left - r.left - (r.width - t.width) / 2;   // a narrow window: the row scrolls
   if (setPane === 'bands') wkLanFetch();
+  if (setPane === 'log' && tab === 'settings') logRefresh().catch(() => {});   // no answer: the next poll's
+}
+// from the Log back to the settings: the first part with a change not saved, else the last one open
+function paneSettings() {
+  if (setPane !== 'log') return;
+  const b = document.querySelector('#set-tabs button.err, #set-tabs button.chg');
+  showPane(b ? b.dataset.pane : setLast);
 }
 on('#set-tabs', 'click', (e) => { const b = e.target.closest('button[data-pane]'); if (b) showPane(b.dataset.pane); });
 // A note under a field or a tile: its first sentence stays in sight, the rest
@@ -3856,8 +3868,8 @@ addEventListener('beforeunload', (e) => {
   e.preventDefault();
   e.returnValue = '';
 });
-on('#unsaved-show', 'click', () => show('settings'));
-on('#unsaved-save', 'click', () => { show('settings'); $('#settings').requestSubmit(); });
+on('#unsaved-show', 'click', () => { show('settings'); paneSettings(); });
+on('#unsaved-save', 'click', () => { show('settings'); paneSettings(); $('#settings').requestSubmit(); });
 on('#unsaved-discard', 'click', () => {
   if (tab === 'settings') tabs.settings.refresh(true); else setDirty(false);
 });
@@ -6491,9 +6503,12 @@ on('#lan-list', 'click', (e) => {
 });
 
 tabs.settings = {
-  enter() { if (!cfg.dirty) this.refresh(true); },   // an edit not saved stays
+  enter() { this.refresh(!cfg.dirty); },             // an edit not saved stays
   async refresh(force) {
-    if (!force) return;                        // never overwrite the user's edits
+    if (!force) {                              // never overwrite the user's edits
+      if (setPane === 'log') await logRefresh();
+      return;
+    }
     $('#set-error').hidden = true;
     fillSettings(await getJSON('api/config'));
     loadUpd();
@@ -6641,7 +6656,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) Wf.leave(); else Wf.enter();
 });
 
-// ---- log -------------------------------------------------------------------------
+// ---- log: the last part of Settings (showPane), under no Save -----------------------
 // the cluster: a worker's log at its hub (LOG lines, /api/log?worker=)
 let logWorker = '';
 function logSources() {
@@ -6654,19 +6669,16 @@ function logSources() {
     `<button type="button" data-w="${esc(n)}" class="${n === logWorker ? 'on' : ''}">${n ? esc(n) : 'this PC'}</button>`).join('') +
     '</span> <span class="mut">a worker sends its log here every 10 s; its warnings also show in this PC\'s, under its name</span>';
 }
-tabs.log = {
-  enter() { this.refresh(); },
-  async refresh() {
-    logSources();
-    const lines = await getJSON(logWorker ? `api/log?worker=${encodeURIComponent(logWorker)}` : 'api/log');
-    const el = $('#log');
-    const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
-    el.innerHTML = lines.map((l) =>
-      `<span class="${esc(l.level)}">${esc(l.t)} ${esc(l.text)}</span>`).join('\n');
-    if (atEnd) el.scrollTop = el.scrollHeight;
-    if (Date.now() - visitorsAt > 15000) { visitorsAt = Date.now(); renderVisitors(await getJSON('api/visitors')); }
-  },
-};
+async function logRefresh() {
+  logSources();
+  const lines = await getJSON(logWorker ? `api/log?worker=${encodeURIComponent(logWorker)}` : 'api/log');
+  const el = $('#log');
+  const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
+  el.innerHTML = lines.map((l) =>
+    `<span class="${esc(l.level)}">${esc(l.t)} ${esc(l.text)}</span>`).join('\n');
+  if (atEnd) el.scrollTop = el.scrollHeight;
+  if (Date.now() - visitorsAt > 15000) { visitorsAt = Date.now(); renderVisitors(await getJSON('api/visitors')); }
+}
 let visitorsAt = 0;
 document.addEventListener('click', (e) => {
   const b = e.target.closest('#log-src button[data-w]');
@@ -6674,7 +6686,8 @@ document.addEventListener('click', (e) => {
   if (!b && !a) return;
   e.preventDefault();
   logWorker = b ? b.dataset.w : a.dataset.worker;
-  if (tab !== 'log') show('log'); else tabs.log.refresh();
+  if (tab !== 'settings') show('settings');
+  showPane('log');
 });
 // the visitors' log for the managers: who is here now, the last visits, the refusals
 function renderVisitors(v) {
@@ -7109,6 +7122,7 @@ on('#offline-dismiss', 'click', () => { offline.dismissed = true; $('#offline').
 // on its tab — kept for this browser tab only
 let saved = 'status';
 try { saved = sessionStorage.getItem('ionospotter-tab') || 'status'; } catch (e) { /* private window */ }
+if (saved === 'log') { saved = 'settings'; if ($('#settings')) showPane('log'); }   // a page of its own until v0.22.3
 show(document.getElementById(`tab-${saved}`) ? saved : 'status');
 // a new spotter (no call yet) opened by a manager: straight to Settings, where
 // the setup guide opens by itself (fillSettings) — once a browser tab
@@ -8633,7 +8647,7 @@ const SetFind = (() => {
         note: l ? [...l.querySelectorAll(':scope > small')].map((n) => n.textContent.replace(/\s+/g, ' ').trim()).join(' ') : '' });
     }
     for (const b of form.querySelectorAll('.set-pane :is(button, summary, th, h3)')) {
-      if (!b.closest('tbody td, .seg, .mx-pop') && !b.classList.contains('note-more')) add(b, b.textContent.replace(/\s+/g, ' ').trim());
+      if (!b.closest('tbody td, .seg, .mx-pop, [data-pane=log]') && !b.classList.contains('note-more')) add(b, b.textContent.replace(/\s+/g, ' ').trim());
     }
   }
   // every word somewhere: the name first (a word's start before its middle), then the key, the tile, the choices, the note

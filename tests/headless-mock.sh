@@ -733,7 +733,7 @@ check "… the palette's view of a station, the NTP server answers that it has n
 [[ $code == 403 ]] && grep -q settings_from "$T/r.json"
 check "settings: an address outside settings_from may not change them (403)" $?
 [[ $gets == "403 403 403 " ]]; check "… nor read the config, the log or the LAN search (403 403 403)" $?
-[[ $page != *tab-settings* && $page != *tab-log* && $page == *tab-waterfall* ]]
+[[ $page != *tab-settings* && $page != *'data-pane="log"'* && $page != *'id="log"'* && $page == *tab-waterfall* ]]
 check "… its page has no Settings and no Log, not even hidden" $?
 [[ $pub == True ]]; check "… its status.json without the radio's address and the switches" $?
 [[ $ts == "True LF 6 [True, False]" && $ta == "True 7 7 192000 False True" && $tx == 401 ]]
