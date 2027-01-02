@@ -72,6 +72,10 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
   placed among all bands' openings of 30 days, so poor and excellent are the
   worst and the best fifth; shown as a short bar in the bands' table, with
   its 60-day trend a click away.
+- **The world's beacons, measured.** The eighteen NCDXF / IARU beacons are
+  followed on every band that holds their frequency, far below what can be
+  copied: how strong each part of the world arrived, hour by hour for two
+  years.
 - **A web receiver.** An azimuthal map with grayline, heat map and VOACAP
   prediction; the bands with a heat map of the continents heard; a DX
   cluster with one set of filters for the whole page; a live waterfall of
@@ -233,7 +237,7 @@ The [manual](docs/MANUAL.md) walks through every part of the page.
 | **Status** | An azimuthal map of the spots (grayline, heat map, VOACAP prediction), the bands with each mode's spots and a heat map of the continents heard, the DX cluster with watched calls, the spot search, the engine's details |
 | **Waterfall** | One band live, with sound (CW, SSB, I/Q), an S-meter, the decoder palettes (CW, RTTY, FT8, JS8, WSPR, JTTY, OHF, TIME) and, on a phased band, each antenna alone and the phasing panel |
 | **Time signals** | While a band decodes them: UTC averaged from them on a studio clock, the minute as each code is read, where each station puts the second; the long-wave time stations' clocks (MSF, DCF77, ALS162 …), how far their seconds are apart, now and over two days |
-| **Statistics** | Two years of history: spots per hour by band and mode, active decoders, CPU and temperature, its data on the disk (at home only), losses, the Red Pitaya, whether phasing pays, the spot database, visitors |
+| **Statistics** | Two years of history: spots per hour by band and mode, active decoders, CPU and temperature, its data on the disk (at home only), losses, the NCDXF beacons' strength, the Red Pitaya, whether phasing pays, the spot database, visitors |
 | **Settings** | Seven tabs for the manager — Station, Receiver, Bands & modes, Decoders, Spots out, Visitors, System —, apart under them the **Log** (the program's log and the visitors' sign-ins), and the setup guide |
 | **About** | The authors and the decoders it runs on ([Credits](#credits)) |
 
@@ -484,6 +488,13 @@ Settings (and its Log) stay closed until the password is set once, as above.
   and an **NTP server** gives it to the home network ([below](#the-ntp-server)).
   The waterfall's **TIME palette** shows how the European ones are read, bit
   by bit.
+- **The NCDXF / IARU beacons** (`[ncdxf] enabled`, on by default; Settings →
+  Decoders → *NCDXF beacons*): a band that holds 14100, 18110, 21150, 24930 or
+  28200 kHz is measured there every ten seconds for the beacon whose turn it
+  is. Statistics shows each beacon's SNR, level and the weakest power heard,
+  every three minutes for 90 days and by the hour for two years
+  ([the manual](docs/MANUAL.md#ncdxf-beacons), `docs/NCDXF.md`). Nothing is
+  spotted or sent; a band costs about 1 % of a core.
 - **OHF** beside it (Settings → Bands & modes → Modes; on by default in a new
   config): [open-hf-2800](https://github.com/NT7S/open-hf-2800), NT7S's
   open HF data modem (single-carrier bursts, LDPC with incremental
@@ -1565,6 +1576,7 @@ It needs bash, curl and Python 3, standard library only.
 | `~/.local/state/ionospotter/spots.tsv` | The page's spot log |
 | `~/.local/state/ionospotter/db/spots.db`, `analysis.db` | The spot database and the decoders' context (`[db]`) |
 | `~/.local/state/ionospotter/rp-log.txt`, `rp-log.1.txt` | The managed Red Pitaya's own log and its kernel's (1 MB each) |
+| `~/.local/state/ionospotter/ncdxf.bin`, `ncdxf-known.tsv`, `ncdxf-status.csv` | The NCDXF beacons' history (22 MB); how far each transmitter is off its frequency; NCDXF's list of those off the air |
 | `~/.local/state/ionospotter/manager.pw`, `visitors.tsv`, `visitors-failed.tsv` | The manager's password (scrypt); visitors' sign-ins and refusals |
 | `~/.local/state/ionospotter/inbox.tsv` | The messages JS8 and OHF carried for the station (`[inbox]`, 0600; a saved OHF file stays in `ohf/files/`) |
 | `~/.local/state/ionospotter/igate-packets.tsv` | The messages that went to APRS-IS, SondeHub and ohfd.org, the last 100 to each (Statistics → Passed on → What was sent) |
@@ -1594,6 +1606,7 @@ name the engine does not read is warned about.
 | `SKIM_DEEPCW_URL=<url>` | Fetch the DeepCW v1 model from a mirror |
 | `SKIM_VOACAPL=<path>` | Run this voacapl instead of the one on PATH |
 | `SKIM_VOACAP_SSN_URL=<url>` | Take NOAA's predicted sunspot numbers from somewhere else |
+| `SKIM_NCDXF_URL=<url>` | Take NCDXF's list of the beacons off the air from somewhere else |
 | `SKIM_EXTRACT=fast\|balanced\|strict\|v2\|gated\|learned\|current` | CW v4's extractor for this run (`current` = the text extractor, benches only) |
 | `SKIM_EXTRACT_SHADOW=<preset>\|none` | A shadow extractor for this run (overrides `[decode] extractor_shadow`) |
 | `SKIM_EXTRACT_SHADOW2=<preset>\|none` | The second shadow extractor for this run (overrides `[decode] extractor_shadow2`) |
@@ -1819,6 +1832,11 @@ it is shipped but the `.bit` it makes).
 - **[ohfd.org](https://ohfd.org)**, the OHFD Skimmer Directory by **Jason
   Milldrum NT7S** ([NT7S/ohfd-org](https://github.com/NT7S/ohfd-org), MIT),
   lists the station and takes its OHFD spots.
+- **[NCDXF](https://www.ncdxf.org/beacon/)** (the Northern California DX
+  Foundation) with the **IARU** and the volunteers at the eighteen sites runs
+  the International Beacon Project; its schedule and its daily list of the
+  beacons off the air (`IBPStatus.csv`, fetched once a day) are what the
+  Statistics' beacons are measured by. The detector is IonoSpotter's own.
 - **Philip Gladstone, N1DQ** runs [PSK Reporter](https://pskreporter.info);
   [WSPRnet](https://www.wsprnet.org) takes the WSPR spots;
   [wspr.aprsinfo.com](https://wspr.aprsinfo.com) is linked from the Status

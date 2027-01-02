@@ -81,7 +81,7 @@ ranges up to 50000, half of them in the ephemeral range.
 ## Stand-ins for the outside world
 
 A gate never reaches the internet. Tests that start the product point
-`SKIM_EXTCMP_RBN` and `SKIM_PATT3CH_URL` at 127.0.0.1:9; the other
+`SKIM_EXTCMP_RBN`, `SKIM_PATT3CH_URL` and `SKIM_NCDXF_URL` at 127.0.0.1:9; the other
 services have their own stand-in variables (`SKIM_NDT7_LOCATE`,
 `SKIM_PPM_RBN_HOST`, `pskreporter=host:port`, a `file://` update mirror,
 a Python MQTT broker in `headless-mock`). A new outside service gets one

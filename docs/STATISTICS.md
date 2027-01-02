@@ -7,7 +7,7 @@ Disk card (`diskuse.c`) and the Memory card (`memuse.c`). What the tab
 shows a user is MANUAL.md "Statistics"; what of it a visitor from outside
 gets is WEB-SECURITY.md "Who must sign in"; the *Passed on* card (what
 went to APRS-IS, SondeHub and ohfd.org, by the day) is IGATE.md's "The
-counts kept"; the workers' lines in these
+counts kept"; the NCDXF beacons, with a file of their own, are NCDXF.md's; the workers' lines in these
 charts (whist.c, one chart a quantity) are HUB.md's "The cluster" (*Its
 minute*); the Phasing card's own history is PHASING.md's.
 

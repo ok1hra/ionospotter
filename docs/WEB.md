@@ -85,13 +85,14 @@ read it before touching a stylesheet or the page's HTML** (the skill
 | `web/map.js` | `SkMap`: the azimuthal map, `SkMap.locate` (a call's DXCC from the map's labels), `SkMap.compact` |
 | `web/dxc.js` | `Dxc`: the DX cluster, and the page's one filter (below) |
 | `web/cont.js` | `Cont`: a call's continent — its DXCC by `SkMap.locate`, the continent from a list made from the labels' places (343 DXCC). A new DXCC in `map/map50.js` needs its line there, else its calls have none |
-| `web/charts.js` | `Charts`: `area`, `line`, `lines`, `columns`, `mirror`, `heat` in plain SVG |
+| `web/charts.js` | `Charts`: `area`, `line`, `lines`, `columns`, `mirror`, `heat`, `beacons` in plain SVG |
 | `web/tour.js` | the "?" tour |
 | `web/hardreload.js` | `skHardReload`, shared with the server's page and its manager page |
 | `web/link.js`, `web/link.html` | the link ([LINK.md](LINK.md)) |
 | `web/linkmap.js`, `web/linkmap.html` | the map in another application's frame ([LINK.md](LINK.md), "The map in a frame") |
 | `web/dbsearch.js`, `web/voacap.js` | the spot search, the VOACAP layer and wheel |
 | `web/timesig.js`, `web/time-dial.js` (its clock, tape and spread: drawing alone) | Time signals (`#tab-time`, `/api/time`): the clocks, how far apart they are, the codes; over them the averaged clock (`#time-clock`, the studio clock `#time-dial`), the minute as it is read (`#time-tape`), where each station puts the second (`#time-spread`) and the NTP server's state; its button `#nav-time` only while status.json's `timesig` is on ([TIMESIGNALS.md](TIMESIGNALS.md), [NTP.md](NTP.md)) |
+| `web/ncdxf.js` | `Ncdxf`: Statistics → NCDXF beacons (`#card-ncdxf`, `/api/ncdxf` with stats.json's own buckets, drawn by `renderStats`); only while status.json's `ncdxf` is on; its choices in localStorage `skncdxf` ([NCDXF.md](NCDXF.md)) |
 | `web/time-palette.js` | the waterfall's palette TIME (WATERFALL.md, TIMESIGNALS.md "The palette TIME") |
 | `web/cw-palette.js`, `web/cw/`, `web/cwformer/` | the CW palette: DeepCW and CWformer, their workers, CWformer's files and ONNX Runtime Web (WATERFALL.md) |
 | `src/headless/web.c` | the server: its own connections, seats, sign-in, the manager's gate, static files, gzip, `ops`, the hooks into the program |

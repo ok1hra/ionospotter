@@ -357,9 +357,40 @@ static void moved(void) {
   g_free(dir);
 }
 
+static void on_any(guint k, guint b, gint64 utc, int state, const SkimNcdxfHit *o, gpointer user) {
+  (void)utc; (void)o;
+  if (b == 7) { ((guint (*)[4])user)[k][state]++; }
+}
+
+/* Two bands at once, the transmitter 0.2 ppm otherwise on each and their turns ten
+ * seconds apart: each finds it by its own two turns. */
+static void two_bands(void) {
+  const SkimHdNcdxfConfig c = { .have_pos = TRUE, .lat = LAT, .lon = LON, .path_us = (const double[]){ 0, 0 } };
+  const double centre[2] = { 14100000 - 1700, CENTRE };
+  SkimHdNcdxf *h = skim_hd_ncdxf_new(&c, 2, (const char *const[]){ "20m", "17m" }, centre, (const double[]){ RATE, RATE });
+  guint n[2][4] = { { 0 } };
+  skim_hd_ncdxf_set_hit_cb(h, on_any, n);
+  const gint64 t0 = (g_get_real_time() / G_USEC_PER_SEC / 3600 - 1) * 3600;
+  const double late = skim_ncdxf_km(LAT, LON, SKIM_NCDXF_BEACON[7].lat, SKIM_NCDXF_BEACON[7].lon) * 1.04 / 299792;
+  float *a = g_new(float, 2 * BLK);
+  for (guint i = 0; i < 540 * (guint)RATE / BLK; i++) {
+    const double t = i * BLK / RATE;
+    for (guint k = 0; k < 2; k++) {
+      SkimNcdxfSynth w[SKIM_NCDXF_N] = { 0 };
+      w[7] = (SkimNcdxfSynth){ .amp = { skim_ncdxf_synth_amp(0, SIG, RATE) }, .ppm = k ? -1.9 : -1.7, .late = late };
+      noise(a, BLK, SIG);
+      skim_ncdxf_synth_add(w, k, centre[k], RATE, t0, t, a, NULL, BLK);
+      skim_hd_ncdxf_push(h, k, a, NULL, BLK, t0 * G_USEC_PER_SEC + (gint64)(1e6 * (t + (BLK - 1) / RATE)));
+    }
+  }
+  CHECK(n[0][SKIM_NCDXF_HEARD] >= 2 && n[1][SKIM_NCDXF_HEARD] >= 2, "two bands: RR9O heard %u and %u times of 3", n[0][3], n[1][3]);
+  g_free(a);
+  skim_hd_ncdxf_free(h);
+}
+
 int main(int argc, char **argv) {
   if (argc < 2 || !strcmp(argv[1], "detector")) { detector(); }
-  if (argc < 2 || !strcmp(argv[1], "module")) { module(); moved(); }
+  if (argc < 2 || !strcmp(argv[1], "module")) { module(); moved(); two_bands(); }
   printf(bad ? "%u FAILED\n" : "ok\n", bad);
   return bad ? 1 : 0;
 }

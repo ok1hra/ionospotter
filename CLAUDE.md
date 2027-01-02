@@ -424,6 +424,14 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   (`pick_ants`). Never a worker; no spots (`time_only`); from outside whole
   milliseconds. Gates `timesig`, `timesig-band`, `timesig-ab`, `timesig-na`, `config`.
   → docs/TIMESIGNALS.md.
+- **NCDXF beacons** (`[ncdxf] enabled`, on; `src/headless/ncdxf_det.c`, `ncdxf.c`,
+  `web/ncdxf.js`, `/api/ncdxf`) — a band that holds one of the five beacon
+  frequencies is measured there each 10-s slot for the beacon whose turn it is;
+  Statistics shows the history (`<state>/ncdxf.bin`). Never a spot, never sent; a
+  slot not received whole is "not measured", never "silent"; a change of the
+  detector or its thresholds goes through `ionospotter-ncdxf-replay` on recorded
+  air, the beacons off the air as the false ones. A worker measures nothing. Gates
+  `ncdxf`, `ncdxf-module`. → docs/NCDXF.md.
 - **The averaged clock and the NTP server** (`avg_minute` in timesig.c,
   `SIGNAL[]`, `skim_timesig_path_us`; `[ntp]`, off; `src/headless/ntpd.c`) —
   UTC from every locked station against `CLOCK_MONOTONIC_RAW`, the ways, the

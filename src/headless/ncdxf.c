@@ -120,10 +120,9 @@ typedef struct {
   double   clock;                       /* … which was corrected by so much then    */
   gint64   last;                        /* heard, unix s                            */
   guint    n;
-  /* found once, not yet twice */
-  double   c_raw, c_late;
-  gint64   c_utc;
-  guint    c_k;
+  /* found once, not yet twice: on each frequency its own (a transmitter may stand
+   * a few Hz otherwise on another, and they take turns ten seconds apart) */
+  struct { double raw, late; gint64 utc; } once[SKIM_NCDXF_BANDS];
   double   km, t_short, t_long;         /* the way here, s (t_long < 0: not considered) */
 } Beacon;
 
@@ -557,22 +556,27 @@ static void measure(SkimHdNcdxf *h, Rx *x, gint64 utc, const SkimNcdxfSlot *s) {
   Beacon *c = &h->bc[b];
   if (wide) {
     /* a second time at the same place, on whatever band: it is the beacon */
-    if (c->c_utc && utc > c->c_utc && utc - c->c_utc <= AGAIN_S && fabs(raw - c->c_raw) <= AGAIN_PPM + AGAIN_HZ / mhz &&
-        fabs(late - c->c_late) <= AGAIN_DT) {
+    int q = -1;
+    for (guint i = 0; i < SKIM_NCDXF_BANDS; i++) {
+      const gint64 at = c->once[i].utc;
+      if (at && utc > at && utc - at <= AGAIN_S && fabs(raw - c->once[i].raw) <= AGAIN_PPM + AGAIN_HZ / mhz &&
+          fabs(late - c->once[i].late) <= AGAIN_DT && (q < 0 || i == k)) { q = (int)i; }
+    }
+    if (q >= 0) {
       st = SKIM_NCDXF_HEARD;
       const gboolean first = !c->known;
-      learn(h, b, 0.5 * (raw + c->c_raw), 0.5 * (late + c->c_late), utc, 1);
+      const gint64 at = c->once[q].utc;
+      learn(h, b, 0.5 * (raw + c->once[q].raw), 0.5 * (late + c->once[q].late), utc, 1);
       cell_put(h, k, b, utc, st, &o);
-      promote(h, c->c_k, b, c->c_utc / SKIM_NCDXF_CYCLE_S);
-      c->c_utc = 0;
+      promote(h, (guint)q, b, at / SKIM_NCDXF_CYCLE_S);
+      memset(c->once, 0, sizeof c->once);
       if (first) {
         g_message("ncdxf: %s found on %s, %+.2f ppm off its frequency", SKIM_NCDXF_BEACON[b].call, SKIM_NCDXF_BAND[k], raw + clock);
       }
     } else {
-      c->c_raw = raw;
-      c->c_late = late;
-      c->c_utc = utc;
-      c->c_k = k;
+      c->once[k].raw = raw;
+      c->once[k].late = late;
+      c->once[k].utc = utc;
       cell_put(h, k, b, utc, st, &o);
     }
   } else {
