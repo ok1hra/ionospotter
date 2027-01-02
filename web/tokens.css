@@ -134,6 +134,7 @@
   --ft8: #a56eff;
   --ft4: #ff7eb6;
   --time: #d4bbff;                                          /* the long-wave time signals */
+  --ncdxf: #08bdba;                                         /* the NCDXF beacons' palette */
   /* a band's colour, one everywhere, by its frequency */
   --band-160m: #a56eff;
   --band-80m: #78a9ff;

@@ -18,6 +18,14 @@
  * on its own, so FT8's hundreds of stations do not drown CW. Under 5
  * openings of history a mode has no index yet ("learning").
  *
+ * The NCDXF beacons are one mode more (2027-01-02, Dan), counted not from
+ * spots but from their turns (ncdxf.h, asked at the close): each beacon is
+ * ranked against its own last 30 openings — the same transmitter at the same
+ * power every three minutes, so nobody's being on the air or not is in it, and
+ * a contest never —, and their median taken, weighted by the turns each is usually
+ * heard in (one that broke down must not move the band: nobody tells us); in
+ * the band's score a beacon usually heard weighs as ten stations.
+ *
  * Those means stay near 50 (hra3's first two weeks: 26–63), so the index
  * shown is ranked once more (2026-12-22, Dan: the categories are fifths): a
  * band's score among every band's scores of the 30 days before it, a mode's
@@ -43,9 +51,12 @@
 
 #include <glib.h>
 
+#include "ncdxf.h"
+
 G_BEGIN_DECLS
 
-#define SKIM_PROP_MODES 8            /* CW RTTY FT8 FT4 JS8 WSPR JTTY OHF    */
+#define SKIM_PROP_MODES 9            /* CW RTTY FT8 FT4 JS8 WSPR JTTY OHF, the beacons */
+#define SKIM_PROP_NCDXF 8            /* … counted by skim_hd_prop_set_beacons, never by spots */
 extern const char *const SKIM_PROP_MODE[SKIM_PROP_MODES];
 
 typedef struct _SkimHdProp SkimHdProp;
@@ -60,6 +71,11 @@ void        skim_hd_prop_free(SkimHdProp *p);      /* the running opening kept *
 /* A spot: band index, mode ("CW", "FT8", …; others are ignored), call, SNR. */
 void skim_hd_prop_spot(SkimHdProp *p, gint64 t, guint band, const char *mode, const char *call,
                        double snr_db);
+
+/* Who knows the beacons over an opening of a band, [t0, t1) unix s (ncdxf.h;
+ * NULL = nobody). Called with the lock held at a close: it must not come back here. */
+typedef gboolean (*SkimHdPropBeaconsCb)(guint band, gint64 t0, gint64 t1, SkimHdNcdxfOpening *out, gpointer user);
+void skim_hd_prop_set_beacons(SkimHdProp *p, SkimHdPropBeaconsCb cb, gpointer user);
 
 /* Once a minute: on[band] = the SKIM_PROP_MODE bits that decoded this minute;
  * closes the openings whose time came. */
@@ -76,7 +92,8 @@ char *skim_hd_prop_band_json(SkimHdProp *p, guint band);
  * {"band","night","next","sessions":[{"t","idx","raw","partial","contest",
  * "modes":{"CW":{"idx","raw","w","calls","snr","km","dxcc","act","on",
  * "spots","contest"},…}},…] (w: the mode's weight in the band's score),"typical":{"CW":{"calls","snr","km","dxcc","act"},…},
- * "now":{"since","modes":{"CW":{"calls","spots","on"},…}}}. NULL: no band. */
+ * "now":{"CW":{"calls","spots","on","act"},…}}. NULL: no band.
+ * NCDXF's: calls the beacons heard, spots the turns they were heard in. */
 char *skim_hd_prop_hist_json(SkimHdProp *p, const char *band, guint days);
 
 /* The index's words: 1 poor … 5 excellent (0 = none). */

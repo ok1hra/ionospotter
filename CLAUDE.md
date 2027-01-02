@@ -425,9 +425,12 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   milliseconds. Gates `timesig`, `timesig-band`, `timesig-ab`, `timesig-na`, `config`.
   → docs/TIMESIGNALS.md.
 - **NCDXF beacons** (`[ncdxf] enabled`, on; `src/headless/ncdxf_det.c`, `ncdxf.c`,
-  `web/ncdxf.js`, `/api/ncdxf`) — a band that holds one of the five beacon
+  `web/ncdxf.js`, `ncdxf-palette.js`, `SkMap.beacons`, `/api/ncdxf`) — a band that holds one of the five beacon
   frequencies is measured there each 10-s slot for the beacon whose turn it is;
-  Statistics shows the history (`<state>/ncdxf.bin`). Never a spot, never sent; a
+  Statistics shows the history (`<state>/ncdxf.bin`, the four powers in
+  `ncdxf-power.bin`), the map and a palette what is heard now, and the conditions
+  count them in. NCDXF's list (`[ncdxf] list`) is off and nothing may depend on
+  it: IonoSpotter is an offline tool. Never a spot, never sent; a
   slot not received whole is "not measured", never "silent"; a change of the
   detector or its thresholds goes through `ionospotter-ncdxf-replay` on recorded
   air, the beacons off the air as the false ones. A worker measures nothing. Gates
@@ -529,8 +532,8 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   voacapl). → docs/VOACAP.md.
 - **Conditions by the band's own history** (`src/headless/prop.c`,
   `propCell` / `propChart` in app.js, `/api/prop`). Each opening is
-  ranked against the band × mode's last 30 full ones, the modes weighted
-  n/(n+20), then ranked among all bands' openings of 30 days: the
+  ranked against the band × mode's last 30 full ones (the NCDXF beacons one
+  mode more, each against its own past), the modes weighted n/(n+20), then ranked among all bands' openings of 30 days: the
   categories are fifths. Only the minutes a mode decoded count; partial
   openings never enter the history. Gate `prop`. → docs/CONDITIONS.md.
 - **The spot archive** (`[archive] dir`, `src/headless/archive.c`). One

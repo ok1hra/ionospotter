@@ -328,9 +328,11 @@ static const char DEFAULT_CONFIG[] =
   "\n[ncdxf]\n# the NCDXF / IARU beacons: eighteen transmitters around the world that take\n"
   "# turns on 14100, 18110, 21150, 24930 and 28200 kHz, each ten seconds every\n"
   "# three minutes. A band that holds one of these frequencies is watched there,\n"
-  "# and Statistics shows how strong each beacon was. Nothing is spotted; once a\n"
-  "# day NCDXF's list of the beacons off the air is fetched (docs/NCDXF.md)\n"
-  "enabled=true\n"
+  "# and Statistics shows how strong each beacon was. Nothing is spotted, and\n"
+  "# nothing of it needs the internet (docs/NCDXF.md). list = true: NCDXF's\n"
+  "# list of the beacons off the air is fetched from ncdxf.org once a day, only\n"
+  "# to write \"off\" beside them\n"
+  "enabled=true\nlist=false\n"
   "\n[server]\n# an IonoSpotter Panorama (docs/SERVER.md): this station's spots go to it\n"
   "# over one connection made from here (no public address needed) and show\n"
   "# there with every other station's. url = wss://host/up; without one the\n"
@@ -1982,6 +1984,7 @@ static gboolean parse(SkimHdConfig *h, GKeyFile *kf, GError **error) {
    * is sent to the calls watched; calls blank = [feed] call's base */
   if (!opt_bool(kf, "inbox", "enabled", TRUE, &h->inbox_on, path, error)) { return FALSE; }
   if (!opt_bool(kf, "ncdxf", "enabled", TRUE, &h->ncdxf_on, path, error)) { return FALSE; }
+  if (!opt_bool(kf, "ncdxf", "list", FALSE, &h->ncdxf_list, path, error)) { return FALSE; }   /* (Dan, 2027-01-02: an offline tool) */
   /* calls: calls, and @GROUPs / #NAMEs as before; groups (2026-12-24, Dan:
    * "hlídání skupin, oddělených mezerou"): @GROUPs and #NAMEs only, watched
    * beside the calls — the station's call stays watched with a group */
@@ -3343,7 +3346,7 @@ const char *const SKIM_HD_EDITABLE[] = {
   "feed.telnet", "feed.rbn", "feed.pskreporter", "feed.wsprnet", "feed.archive", "feed.server",
   "feed.aprsis", "feed.sondehub", "aprsis.enabled", "aprsis.call", "aprsis.server", "sondehub.enabled",
   "sondehub.url", "feed.ohfd_org", "ohfd_org.enabled", "ohfd_org.url", "ohfd_org.web_url", "ohfd_org.rig",
-  "ohfd_org.antenna", "inbox.enabled", "inbox.calls", "inbox.groups", "ncdxf.enabled",
+  "ohfd_org.antenna", "inbox.enabled", "inbox.calls", "inbox.groups", "ncdxf.enabled", "ncdxf.list",
   "server.enabled", "server.url", "server.waterfall", "server.name", "server.kbps",
   "rbn.enabled", "rbn.port", "rbn.delay_s", "rbn.name", "rbn.qth", "rbn.level", "rbn.ft_port", "rbn.ft_host",
   "peers.enabled", "peers.hosts", "hub.enabled", "hub.name", "hub.port", "hub.join", "hub.join_bands", "station.locator",
@@ -3549,7 +3552,7 @@ const char *const SKIM_HD_CLUSTER_OFF[][2] = {
   { "wspr.upload", "false" },    { "datalog.rbn", "" },         { "ohf.save", "false" },   /* the hub keeps them */
   { "feed.aprsis", "none" },     { "feed.sondehub", "none" },   { "aprsis.enabled", "false" },  /* the hub igates */
   { "sondehub.enabled", "false" }, { "feed.ohfd_org", "none" }, { "ohfd_org.enabled", "false" },
-  { "ncdxf.enabled", "false" },  /* the hub has the IQ of every band: it measures the beacons */
+  { "ncdxf.enabled", "false" },  { "ncdxf.list", "false" },  /* the hub has the IQ of every band: it measures the beacons */
   { "inbox.enabled", "false" },  /* the hub keeps the station's messages: its decoders get the worker's frames */
   { NULL, NULL },
 };

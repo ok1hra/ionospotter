@@ -92,7 +92,8 @@ read it before touching a stylesheet or the page's HTML** (the skill
 | `web/linkmap.js`, `web/linkmap.html` | the map in another application's frame ([LINK.md](LINK.md), "The map in a frame") |
 | `web/dbsearch.js`, `web/voacap.js` | the spot search, the VOACAP layer and wheel |
 | `web/timesig.js`, `web/time-dial.js` (its clock, tape and spread: drawing alone) | Time signals (`#tab-time`, `/api/time`): the clocks, how far apart they are, the codes; over them the averaged clock (`#time-clock`, the studio clock `#time-dial`), the minute as it is read (`#time-tape`), where each station puts the second (`#time-spread`) and the NTP server's state; its button `#nav-time` only while status.json's `timesig` is on ([TIMESIGNALS.md](TIMESIGNALS.md), [NTP.md](NTP.md)) |
-| `web/ncdxf.js` | `Ncdxf`: Statistics → NCDXF beacons (`#card-ncdxf`, `/api/ncdxf` with stats.json's own buckets, drawn by `renderStats`); only while status.json's `ncdxf` is on; its choices in localStorage `skncdxf` ([NCDXF.md](NCDXF.md)) |
+| `web/ncdxf.js` | `Ncdxf`: the beacons' schedule; Statistics → NCDXF beacons (`#card-ncdxf`, `/api/ncdxf` with stats.json's own buckets, drawn by `renderStats`); the map's feed (`mapFeed`); only while status.json's `ncdxf` is on; its choices in localStorage `skncdxf` ([NCDXF.md](NCDXF.md)) |
+| `web/ncdxf-palette.js` | `NcdxfPal`: the detector at work over the waterfall, `/api/ncdxf?scope=`; localStorage `skncdxfpal` ([NCDXF.md](NCDXF.md) "The palette") |
 | `web/time-palette.js` | the waterfall's palette TIME (WATERFALL.md, TIMESIGNALS.md "The palette TIME") |
 | `web/cw-palette.js`, `web/cw/`, `web/cwformer/` | the CW palette: DeepCW and CWformer, their workers, CWformer's files and ONNX Runtime Web (WATERFALL.md) |
 | `src/headless/web.c` | the server: its own connections, seats, sign-in, the manager's gate, static files, gzip, `ops`, the hooks into the program |

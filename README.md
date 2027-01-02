@@ -74,8 +74,9 @@ it was renamed in v0.10.0, December 2026 — see the release notes.*
   its 60-day trend a click away.
 - **The world's beacons, measured.** The eighteen NCDXF / IARU beacons are
   followed on every band that holds their frequency, far below what can be
-  copied: how strong each part of the world arrived, hour by hour for two
-  years.
+  copied: how strong each part of the world arrived and with how little
+  power, hour by hour for two years — on the map, in the band's conditions,
+  and with a palette that shows how they are found.
 - **A web receiver.** An azimuthal map with grayline, heat map and VOACAP
   prediction; the bands with a heat map of the continents heard; a DX
   cluster with one set of filters for the whole page; a live waterfall of
@@ -491,8 +492,12 @@ Settings (and its Log) stay closed until the password is set once, as above.
 - **The NCDXF / IARU beacons** (`[ncdxf] enabled`, on by default; Settings →
   Decoders → *NCDXF beacons*): a band that holds 14100, 18110, 21150, 24930 or
   28200 kHz is measured there every ten seconds for the beacon whose turn it
-  is. Statistics shows each beacon's SNR, level and the weakest power heard,
-  every three minutes for 90 days and by the hour for two years
+  is. Statistics shows each beacon's SNR, level and which of its four powers
+  (100, 10, 1, 0.1 W) came through, every three minutes for 90 days and by the
+  hour for two years; the map shows who is heard and who sends now, the
+  waterfall's **NCDXF palette** the detector at work, and the band's conditions
+  count them in. It all works offline: NCDXF's list of the beacons off the
+  air is fetched only with `list=true`, and nothing depends on it
   ([the manual](docs/MANUAL.md#ncdxf-beacons), `docs/NCDXF.md`). Nothing is
   spotted or sent; a band costs about 1 % of a core.
 - **OHF** beside it (Settings → Bands & modes → Modes; on by default in a new
@@ -1576,7 +1581,7 @@ It needs bash, curl and Python 3, standard library only.
 | `~/.local/state/ionospotter/spots.tsv` | The page's spot log |
 | `~/.local/state/ionospotter/db/spots.db`, `analysis.db` | The spot database and the decoders' context (`[db]`) |
 | `~/.local/state/ionospotter/rp-log.txt`, `rp-log.1.txt` | The managed Red Pitaya's own log and its kernel's (1 MB each) |
-| `~/.local/state/ionospotter/ncdxf.bin`, `ncdxf-known.tsv`, `ncdxf-status.csv` | The NCDXF beacons' history (22 MB); how far each transmitter is off its frequency; NCDXF's list of those off the air |
+| `~/.local/state/ionospotter/ncdxf.bin`, `ncdxf-power.bin`, `ncdxf-known.tsv`, `ncdxf-status.csv` | The NCDXF beacons' history (22 MB) and that of their four powers (29 MB); how far each transmitter is off its frequency; NCDXF's list of those off the air (only with `[ncdxf] list=true`) |
 | `~/.local/state/ionospotter/manager.pw`, `visitors.tsv`, `visitors-failed.tsv` | The manager's password (scrypt); visitors' sign-ins and refusals |
 | `~/.local/state/ionospotter/inbox.tsv` | The messages JS8 and OHF carried for the station (`[inbox]`, 0600; a saved OHF file stays in `ohf/files/`) |
 | `~/.local/state/ionospotter/igate-packets.tsv` | The messages that went to APRS-IS, SondeHub and ohfd.org, the last 100 to each (Statistics → Passed on → What was sent) |

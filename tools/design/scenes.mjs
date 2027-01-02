@@ -157,9 +157,11 @@ const timePal = (key) => async (p) => {
   await p.until("document.querySelector('.time-pal') && !document.querySelector('.time-pal').hidden", 8000);
   await pause(2500);
 };
-// the NCDXF beacons' history, invented: four bands, each beacon up and down with the day, a pause, five off the air
+// the NCDXF beacons, invented: four bands, each beacon up and down with the day, a pause, five off the air — the history,
+// every band at once, each one's last turns (the map), and the detector's own view of a slot (the palette)
 const BEACONS = `{
-  const B = [['4U1UN', 'New York, United Nations', 'NA', 6500, 1], ['VE8AT', 'Inuvik, Canada', 'NA', 6500, 1], ['W6WX', 'Mt. Umunhum, California', 'NA', 9300, 0, -14], ['KH6RS', 'Maui, Hawaii', 'OC', 12000, 0, -19], ['ZL6B', 'Masterton, New Zealand', 'OC', 18300, 0, -12], ['VK6RBP', 'Rolystone, Australia', 'OC', 13600, 0, -15], ['JA2IGY', 'Mt. Asama, Japan', 'AS', 9100, 0, -10], ['RR9O', 'Novosibirsk, Russia', 'AS', 4500, 0, 2], ['VR2B', 'Hong Kong', 'AS', 8900, 1], ['4S7B', 'Colombo, Sri Lanka', 'AS', 7800, 0, -6], ['ZS6DN', 'Pretoria, South Africa', 'AF', 8700, 0, -11], ['5Z4B', 'Kimathi, Kenya', 'AF', 6200, 1], ['4X6TU', 'Tel Aviv, Israel', 'AS', 2700, 0, 10], ['OH2B', 'Lohja, Finland', 'EU', 1300, 0, -4], ['CS3B', 'Madeira, Portugal', 'AF', 3200, 0, 0], ['LU4AA', 'Buenos Aires, Argentina', 'SA', 11800, 0, -13], ['OA4B', 'Lima, Peru', 'SA', 11000, 0, -17], ['YV5B', 'Caracas, Venezuela', 'SA', 8400, 1]];
+  const B = [['4U1UN', 'New York, United Nations', 'NA', 6600, 1], ['VE8AT', 'Inuvik, Canada', 'NA', 6700, 1], ['W6WX', 'Mt. Umunhum, California', 'NA', 9500, 0, -14], ['KH6RS', 'Maui, Hawaii', 'OC', 12200, 0, -19], ['ZL6B', 'Masterton, New Zealand', 'OC', 18200, 0, -12], ['VK6RBP', 'Rolystone, Australia', 'OC', 13400, 0, -15], ['JA2IGY', 'Mt. Asama, Japan', 'AS', 9100, 0, -10], ['RR9O', 'Novosibirsk, Russia', 'AS', 4500, 0, 2], ['VR2B', 'Hong Kong', 'AS', 8800, 1], ['4S7B', 'Colombo, Sri Lanka', 'AS', 7600, 0, -6], ['ZS6DN', 'Pretoria, South Africa', 'AF', 8600, 0, -11], ['5Z4B', 'Kimathi, Kenya', 'AF', 6000, 1], ['4X6TU', 'Tel Aviv, Israel', 'AS', 2500, 0, 10], ['OH2B', 'Lohja, Finland', 'EU', 1300, 0, -4], ['CS3B', 'Madeira, Portugal', 'AF', 3200, 0, 0], ['LU4AA', 'Buenos Aires, Argentina', 'SA', 11800, 0, -13], ['OA4B', 'Lima, Peru', 'SA', 11200, 0, -17], ['YV5B', 'Caracas, Venezuela', 'SA', 8600, 1]];
+  const G = {'4U1UN': [40.77, -73.96, 299], 'VE8AT': [68.31, -133.46, 347], 'W6WX': [37.15, -121.88, 327], 'KH6RS': [20.77, -156.38, 351], 'ZL6B': [-41.06, 175.62, 65], 'VK6RBP': [-32.1, 116.04, 105], 'JA2IGY': [34.44, 136.79, 45], 'RR9O': [54.98, 82.88, 55], 'VR2B': [22.27, 114.12, 69], '4S7B': [6.9, 79.88, 105], 'ZS6DN': [-26.65, 27.96, 168], '5Z4B': [-1.1, 36.88, 153], '4X6TU': [32.06, 34.79, 132], 'OH2B': [60.31, 24.38, 23], 'CS3B': [32.81, -17.21, 247], 'LU4AA': [-34.6, -58.38, 235], 'OA4B': [-12.06, -76.96, 264], 'YV5B': [10.15, -66.88, 271]};
   const bands = [['20m', 14100, 9], ['17m', 18110, 7], ['15m', 21150, 4], ['10m', 28200, 0]].map(([band, khz, heard]) => ({ band, khz, on: band, heard, measured: 18 }));
   const ser = (b, k, q, lvl) => { const o = { st: '', snr: [], dash: '', heard: [], n: [], ...(lvl ? { lvl: [] } : {}) }, per = Math.max(1, Math.round(q.step / 180));
     for (let i = 0; i < q.n; i++) { const t = q.t0 + i * q.step, h = (t % 86400) / 3600, z = 2 * Math.sin(t / 2900 + b[3]) + 3 * ((Math.sin(127.1 * i + 31 * k + b[3]) * 43758.5) % 1);
@@ -170,11 +172,56 @@ const BEACONS = `{
   getJSON = async (u, ...a) => {
     if (!u.startsWith('api/ncdxf')) { const d = await real(u, ...a); if (u === 'status.json') Object.assign(d, { ncdxf: { on: true, bands }, fs_dbm: 4 }); return d; }
     const p = new URLSearchParams(u.split('?')[1]), q = { t0: +p.get('t0'), step: +p.get('step'), n: +p.get('n') }, k = bands.findIndex((b) => b.band === p.get('band')), c = B.find((b) => b[0] === p.get('call'));
-    return { on: true, bands, band: bands[k].band, off_at: '2026-12-16', t0: q.t0, step_s: q.step, n: q.n,
-      beacons: B.map((b, i) => ({ call: b[0], place: b[1], cont: b[2], at: ((i + k) % 18) * 10, off: !!b[4], km: b[3], ...ser(b, k, q) })),
-      ...(c ? { one: { call: c[0], bands: Object.fromEntries(bands.map((b, i) => [b.band, ser(c, i, q, true)])) } } : {}) };
+    const base = (b, i) => ({ call: b[0], place: b[1], cont: b[2], at: ((i + Math.max(0, k)) % 18) * 10, off: !!window.BEACON_LIST && !!b[4], km: b[3], az: G[b[0]][2] });
+    if (p.get('now')) return nowJson(null);
+    // the four powers out of a beacon's SNR: each dash 10 dB under the one before, lost under -25
+    const watts = (o) => [0, 1, 2, 3].map((w) => ({ snr: o.snr.map((v) => (v == null || v - 10 * w < -25 ? null : +(v - 10 * w + 1.5 * Math.sin(v * 7 + w)).toFixed(1))), ...(q.step > 180 ? { heard: o.heard.map((n, i) => (o.snr[i] == null ? 0 : Math.max(0, Math.round(n * Math.min(1, (o.snr[i] - 10 * w + 27) / 8))))) } : {}) }));
+    const IDX = { '20m': 0, '17m': 1, '15m': 2, '12m': 3, '10m': 4 };
+    const every = (b) => { const a = bands.map((x, j) => ser(b, j, q)), o = { st: '', snr: [], dash: '', heard: [], n: [], best: '', on: '' };
+      for (let i = 0; i < q.n; i++) { const h = a.map((x, j) => [x.snr[i], j]).filter((x) => x[0] != null).sort((x, y) => y[0] - x[0]), x = a[h.length ? h[0][1] : 0];
+        o.st += x.st[i]; o.snr.push(x.snr[i]); o.dash += x.dash[i]; o.heard.push(x.heard[i]); o.n.push(x.n[i]); o.best += h.length ? IDX[bands[h[0][1]].band] : '.'; o.on += h.reduce((m, y) => m | 1 << IDX[bands[y[1]].band], 0).toString(32); }
+      return o; };
+    const all = p.get('band') === 'all', of = (b) => (all ? every(b) : ser(b, k, q));
+    return { on: true, bands, band: all ? 'all' : bands[k].band, t0: q.t0, step_s: q.step, n: q.n, beacons: B.map((b, i) => ({ ...base(b, i), ...of(b) })),
+      ...(c ? { one: { call: c[0], bands: Object.fromEntries(bands.map((b, i) => [b.band, ser(c, i, q, true)])), watts: watts(of(c)) } } : {}) };
+  };
+  // what every beacon's last turn gave, as the map and the palette ask for it
+  const IDX = ['20m', '17m', '15m', '12m', '10m'], dbs = (i, k) => (B[i][4] ? -99 : Math.round(10 * (B[i][5] + 8 - 5 * k + 4 * Math.sin(i * 5 + k))) / 10);
+  const wats = (v) => [0, 1, 2, 3].map((w) => +(v - 10 * w + 1.2 * Math.sin(v + 2 * w)).toFixed(1)).filter((x) => x > -25.5);
+  const nowJson = () => ({ on: true, now: Date.now(), bands, seq: Math.floor(Date.now() / 10000), beacons: B.map((b, i) => ({ call: b[0], place: b[1], cont: b[2], off: !!window.BEACON_LIST && !!b[4], km: b[3], az: G[b[0]][2], lat: G[b[0]][0], lon: G[b[0]][1],
+    on: Object.fromEntries(bands.map((x, k) => { const t = Math.floor(Date.now() / 1000), v = dbs(i, k), h = v > -24, was = !h && v > -28; return [x.band, { st: h ? 'h' : '-', at: t - 60, ...(h || was ? { heard: h ? t - 60 : t - 1500, snr: h ? v : -23, w: wats(h ? v : -23) } : {}) }]; })) })) });
+  const MORSE = { A: '.-', B: '-...', C: '-.-.', D: '-..', E: '.', F: '..-.', G: '--.', H: '....', I: '..', J: '.---', K: '-.-', L: '.-..', M: '--', N: '-.', O: '---', P: '.--.', Q: '--.-', R: '.-.', S: '...', T: '-', U: '..-', V: '...-', W: '.--', X: '-..-', Y: '-.--', Z: '--..', 0: '-----', 1: '.----', 2: '..---', 3: '...--', 4: '....-', 5: '.....', 6: '-....', 7: '--...', 8: '---..', 9: '----.' };
+  const marks = (call) => { const o = []; let t = 0; for (const c of call) { for (const m of MORSE[c]) { const l = m === '-' ? 162 : 54; o.push([t, t + l]); t += l + 54; } t += 108; } t += 216; for (let k = 0; k < 4; k++) { o.push([t, t + 1000]); t += 1162; } return o; };
+  const key = (c) => marks(c).slice(0, -4).flatMap(([a, b]) => Array.from({ length: (b - a) / 54 }, (_, k) => Math.round(a / 54) + k));
+  const like = (a, b) => { const x = new Set(key(a)), y = key(b); return (2 * y.filter((v) => x.has(v)).length) / (x.size + y.length); };
+  const noise = (t) => 4 * Math.sin(t * 0.91) * Math.cos(t * 0.37) - 1 - 3 * (((Math.sin(t * 12.9) * 43758.5) % 1 + 1) % 1);
+  const trace = (i, v, from, to, t0) => { const m = marks(B[i][0]), n = m.length, o = []; for (let t = from; t < to; t += 27) { const q = m.findIndex(([a, b]) => t - t0 >= a - 14 && t - t0 < b - 14), w = q < 0 ? -99 : v + 21 - (q >= n - 4 ? 10 * (q - n + 4) : 0); o.push(Math.round(10 * Math.log10(10 ** (w / 10) + 10 ** (noise(t) / 10)))); } return o; };
+  const rf = window.fetch, MUTE = !!window.BEACON_LOST;
+  window.fetch = (u, ...a) => {
+    const m = /^api\\/ncdxf\\?scope=(\\w+)&since=(-?\\d+)/.exec(String(u));
+    if (!m) return rf(u, ...a);
+    const k = Math.max(0, bands.findIndex((b) => b.band === m[1])), sl = Math.floor(Date.now() / 10000), at = (s) => (((s - IDX.indexOf(m[1])) % 18) + 18) % 18, j = nowJson();
+    const i = at(sl), p = at(sl - 1), ms = Date.now() - sl * 10000, vi = dbs(i, k), v0 = dbs(p, k), v = MUTE ? -99 : v0 < -20 ? -3.4 : v0, st = MUTE ? '-' : 'h', t0 = 60 + B[p][3] / 290, hz = 0.4 * Math.sin(p * 3) + 1.1, w = wats(v);
+    const keys = B.map((b, q) => +(q === p ? (MUTE ? 0.11 : 0.91) : Math.max(0, like(B[p][0], b[0]) - 0.35) * (MUTE ? 0.3 : 0.9)).toFixed(2));
+    const o = { ...j, band: m[1], khz: bands[k].khz, maybe: 8, heard: 14, wide: 20, key: 0.3,
+      live: { utc: sl * 10, call: B[i][0], known: true, marks: marks(B[i][0]), hz, t_ms: 60 + B[i][3] / 290, from_ms: -189, step_ms: 27, v: trace(i, vi, -189, ms - 300, 60 + B[i][3] / 290) },
+      last: { utc: sl * 10 - 10, call: B[p][0], st, wide: false, long: false, marks: marks(B[p][0]), score: MUTE ? 3.1 : +(70 + 2.4 * v).toFixed(1), match: keys[p], rival: Math.max(...keys.filter((_, q) => q !== p)), hz, ppm: +(hz / bands[k].khz * 1000).toFixed(3), t_ms: t0, snr: MUTE ? null : v,
+        a: MUTE ? null : v - 1.2, b: MUTE ? null : v - 4.6, noise: -142.3, dashes: w.length, w: [0, 1, 2, 3].map((q) => w[q] ?? null), w_min: -25.5, look: { hz, pm_hz: 1.5, t_ms: t0, pm_ms: 40 },
+        trace: { from_ms: -200, step_ms: 27, v: trace(p, v, -200, 9300, t0) }, by_hz: { from: hz - 3.2, step: 0.2, v: Array.from({ length: 33 }, (_, q) => +Math.max(0.2, (MUTE ? 2 : (70 + 2.4 * v) * Math.exp(-(((q - 16) * 0.2) ** 2) / 0.18)) + 1.2 + Math.sin(q * 2.2)).toFixed(1)) }, keys } };
+    if (Number(m[2]) === o.seq) delete o.beacons;
+    return Promise.resolve(new Response(JSON.stringify(o)));
   };
 }`;
+const BEACON_PAL = "document.querySelectorAll('.ncdxf-pal .np-tab tbody tr').length === 18 && document.querySelectorAll('.ncdxf-pal .tp-fields > div').length > 5";
+const beaconPal = (first) => async (p) => {
+  await p.eval(first + BEACONS);
+  await pause(2500);
+  await tab('waterfall')(p);
+  await p.until("document.querySelector('#wf-ncdxfp') && !document.querySelector('#wf-ncdxfp').hidden", 8000);
+  await p.eval("Wf.listen('17m', 18110000, 'NCDXF')");
+  await p.until("document.querySelector('.ncdxf-pal') && !document.querySelector('.ncdxf-pal').hidden", 8000);
+  await p.until("Date.now() % 10000 > 5500 && Date.now() % 10000 < 7000", 12000);
+};
 export const VIEWS = {
   desktop: { w: 1440, h: 900 },
   wide: { w: 1920, h: 1080 },
@@ -201,10 +248,23 @@ export const SCENES = {
   // Statistics → NCDXF beacons: a day of a band, one beacon's lines under it
   'stats-beacons': { views: MAIN, store: { skncdxf: '{"band":"20m","call":"4X6TU","view":"snr"}' }, ready: "document.querySelector('#chart-ncdxf svg') && document.querySelector('#chart-ncdxf-one svg')", wait: 500,
     run: async (p) => { await p.eval(BEACONS); await pause(2500); await tab('stats')(p); await p.until("document.querySelector('#chart-ncdxf-one svg')", 15000); await p.eval("document.querySelector('#card-ncdxf').scrollIntoView()"); } },
-  // … a week of it: a bucket holds many of its turns; the tip over one
+  // … a week of it: a bucket holds many of its turns; the tip over one; NCDXF's list fetched
   'stats-beacons-week': { views: MAIN, store: { skncdxf: '{"band":"17m","call":"RR9O","view":"lvl"}' }, ready: "document.querySelector('#chart-ncdxf svg') && document.querySelector('#chart-ncdxf .tip') && !document.querySelector('#chart-ncdxf').classList.contains('loading')", wait: 500,
-    run: async (p) => { await p.eval(BEACONS); await pause(2500); await tab('stats')(p); await p.until("document.querySelector('#chart-ncdxf svg')", 15000); await p.eval("document.querySelector('#range [data-h=\"168\"]').click()"); await pause(2500);
+    run: async (p) => { await p.eval('window.BEACON_LIST = true;' + BEACONS); await pause(2500); await tab('stats')(p); await p.until("document.querySelector('#chart-ncdxf svg')", 15000); await p.eval("document.querySelector('#range [data-h=\"168\"]').click()"); await pause(2500);
       await p.eval("{ document.querySelector('#card-ncdxf').scrollIntoView(); const s = document.querySelector('#chart-ncdxf svg'), r = s.getBoundingClientRect(), h = s.querySelector('rect[fill=transparent]'); h.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + r.width * 0.3, clientY: r.top + 16 + 16 * 8.5 })); }"); } },
+  // … every band at once: each beacon on its best one
+  'stats-beacons-all': { views: MAIN, store: { skncdxf: '{"band":"all","call":"CS3B","view":"snr"}' }, ready: "document.querySelector('#chart-ncdxf svg') && document.querySelector('#chart-ncdxf-pw svg') && !document.querySelector('#chart-ncdxf').classList.contains('loading')", wait: 500,
+    run: async (p) => { await p.eval(BEACONS); await pause(2500); await tab('stats')(p); await p.until("document.querySelector('#chart-ncdxf-pw svg')", 15000); await p.eval("document.querySelector('#card-ncdxf').scrollIntoView()"); } },
+  // the beacons on Status' map, one of them under the mouse
+  'status-beacons': { views: [...MAIN, 'wide', 'low'], store: { skmap: '{"zoom":20000,"v":4}' }, ready: "!document.querySelector('.map-bar [data-o=ncdxf]').hidden && document.querySelectorAll('#ladder tr').length > 4", wait: 1500,
+    run: async (p) => { await p.eval(BEACONS); await pause(6000); } },
+  'status-beacons-tip': { views: ['desktop', 'mobile'], store: { skmap: '{"zoom":20000,"v":4}' }, ready: "/NCDXF beacon/.test(document.querySelector('#skmap .map-read').textContent)", wait: 300,
+    run: async (p) => { await p.eval(BEACONS); await pause(6000); await p.eval("{ const c = document.querySelector('#skmap canvas'), r = c.getBoundingClientRect(), t = document.querySelector('#skmap .map-read'); find: for (let y = 4; y < r.height; y += 5) for (let x = 4; x < r.width; x += 5) { c.dispatchEvent(new MouseEvent('mousemove', { clientX: r.left + x, clientY: r.top + y })); if (/CS3B/.test(t.textContent)) break find; } }"); } },
+  // the palette NCDXF: the slot running, the one before, the four powers
+  'ncdxf-pal': { views: MAIN, run: beaconPal(''), ready: BEACON_PAL, wait: 500 },
+  'ncdxf-pal-lost': { views: ['desktop', 'mobile'], run: beaconPal('window.BEACON_LOST = true;'), ready: BEACON_PAL, wait: 500 },
+  // … its lower half: where and whose, the fields, every beacon on every band
+  'ncdxf-pal-more': { views: MAIN, run: async (p) => { await beaconPal('')(p); await p.eval("document.querySelector('.ncdxf-pal .np-two').scrollIntoView()"); }, ready: BEACON_PAL, wait: 500 },
   // Statistics → Red Pitaya, the board's tiles: its reader fell behind once
   'stats-board': { views: MAIN, ready: "document.querySelectorAll('#rp-tiles .tile').length > 5", wait: 300,
     run: async (p) => {
@@ -352,6 +412,17 @@ export const SCENES = {
   saving: { views: MAIN, run: async (p) => { await settings('station')(p); await change(p); await p.eval("document.querySelector('#settings .actions .primary').click()"); await pause(500); } },
   // a band's conditions, out of its row in the ladder
   conditions: { views: MAIN, run: async (p) => { await p.until("document.querySelector('#ladder button[data-prop]')"); await p.eval("document.querySelector('#ladder button[data-prop]').click()"); await p.until("document.querySelector('#prop-body svg')", 5000); await pause(300); } },
+  // … learned, with the beacons among its modes (invented: 24 openings of 20m)
+  'conditions-beacons': { views: MAIN, ready: "document.querySelectorAll('#prop-body .pc-tab tr').length > 4", wait: 300,
+    run: async (p) => { await p.eval(`{ const real = getJSON; getJSON = async (u, ...a) => { if (!u.startsWith('api/prop')) return real(u, ...a);
+      const d0 = Math.floor(Date.now() / 86400000) * 86400 + 17 * 3600 - 86400, w = (i, k) => 50 + 26 * Math.sin(i * 0.9 + k) + 14 * Math.sin(i * 2.3 + 2 * k);
+      const mode = (i, k, calls, snr, km, dxcc, wt, act) => ({ idx: w(i, k), raw: w(i, k), w: wt, calls, snr, km, dxcc, act, on: 600, spots: calls * 5, partial: false });
+      const sessions = Array.from({ length: 24 }, (_, i) => ({ t: d0 - (23 - i) * 86400, idx: i < 5 ? null : w(i, 0.5), raw: w(i, 0.5), partial: false, contest: false,
+        modes: { CW: mode(i, 0, 212, 14.2, 2100, 48, 0.91, 590), FT8: mode(i, 0.4, 804, -8.1, 3400, 71, 0.97, 600), RTTY: mode(i, 1, 9, 11, 1500, 6, 0.31, 40), NCDXF: mode(i, 0.7, 8, -6.4, 7600, 0, 0.8, 212) } }));
+      const ty = (calls, snr, km, dxcc, act) => ({ calls, snr, km, dxcc, act });
+      return { band: '20m', night: false, next: d0 + 86400, sessions, typical: { CW: ty(188, 13.6, 2000, 44, 0.97), FT8: ty(760, -8.8, 3200, 66, 1), RTTY: ty(8, 10.4, 1500, 5, 0.06), NCDXF: ty(7, -8, 7600, 0, 0.3) },
+        now: { CW: { calls: 61, spots: 210, on: 120 }, FT8: { calls: 302, spots: 900, on: 120 }, NCDXF: { calls: 5, spots: 90, on: 120 } } }; }; }`);
+      await p.until("document.querySelector('#ladder button[data-prop]')"); await p.eval("document.querySelector('#ladder button[data-prop=\"20m\"]').click()"); await p.until("document.querySelector('#prop-body svg')", 5000); } },
   log: { views: MAIN, run: settings('log') },
   // … a hub's: the buttons over it pick this PC or a worker
   'log-hub': { views: MAIN, ready: "document.querySelector('#log-src button')", run: async (p) => {

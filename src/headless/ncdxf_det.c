@@ -31,7 +31,6 @@
 #define PULSE_X  1.6                    /* a segment's noise counts as its own from so many times the slot's */
 #define CARRIER  0.3                    /* the spaces hold more of the marks' power than this: no beacon */
 #define PART     0.1                    /* the call and its dash: neither less than this of the other's power */
-#define DASH_ON  7.0                    /* a dash is heard at so many times the noise in 1 Hz     */
 #define TRIM_S   0.02                   /* a dash's ends left out                                 */
 #define MAX_SEG  (2 * SKIM_NCDXF_MARKS)
 
@@ -75,6 +74,12 @@ int skim_ncdxf_find(const char *call) {
 double skim_ncdxf_km(double lat1, double lon1, double lat2, double lon2) {
   const double r = G_PI / 180, a = sin((lat2 - lat1) * r / 2), b = sin((lon2 - lon1) * r / 2);
   return 2 * 6371 * asin(sqrt(MIN(1.0, a * a + cos(lat1 * r) * cos(lat2 * r) * b * b)));
+}
+
+double skim_ncdxf_az(double lat1, double lon1, double lat2, double lon2) {
+  const double r = G_PI / 180, dl = (lon2 - lon1) * r;
+  const double a = atan2(sin(dl) * cos(lat2 * r), cos(lat1 * r) * sin(lat2 * r) - sin(lat1 * r) * cos(lat2 * r) * cos(dl)) / r;
+  return a < 0 ? a + 360 : a;
 }
 
 static const char *const MORSE_AZ[26] = {
@@ -169,6 +174,7 @@ struct _SkimNcdxfDet {
   double lead_s;
   double n0[2];                         /* the noise density of each antenna (FS²/Hz) */
   Cx     n01;                           /* … and what they have in common: E[a b*] */
+  SkimNcdxfView view;                   /* what the last one went by               */
 };
 
 SkimNcdxfDet *skim_ncdxf_det_new(double fs, guint max_n) {
@@ -444,6 +450,22 @@ static double keying(const SkimNcdxfDet *d, const Tmpl *p, guint cells, double t
   return vp > 0 && vk > 0 ? (skp - sk * sp / cells) / sqrt(vp * vk) : 0;
 }
 
+/* What the palette shows of a slot: the power at the place found, and each call's likeness. */
+static void look(SkimNcdxfDet *d, const Tmpl *p, double t, const Cx w[2]) {
+  SkimNcdxfView *v = &d->view;
+  v->n = SKIM_NCDXF_TRACE;
+  for (guint i = 0; i < v->n; i++) {
+    Cx x[2] = { { 0 } };
+    const double m = SKIM_NCDXF_TRACE_T0 + 0.5 * i * SKIM_NCDXF_DOT_S;
+    for (guint q = 0; q < d->ants; q++) { seg(d, d->sum[q], m - 0.5 * SKIM_NCDXF_DOT_S, m + 0.5 * SKIM_NCDXF_DOT_S, x[q]); }
+    const double e = through(w, x[0], x[1]) / SKIM_NCDXF_DOT_S;
+    v->db[i] = e > 1e-3 ? (gint8)CLAMP(lrint(10 * log10(e)), -30, 90) : -30;
+  }
+  for (guint o = 0; o < SKIM_NCDXF_N; o++) { v->key[o] = keying(d, &d->tmpl[o], p->word, t, w); }
+}
+
+const SkimNcdxfView *skim_ncdxf_det_view(const SkimNcdxfDet *d) { return &d->view; }
+
 static double db(double p) { return p > 0 ? 10 * log10(p / 2500) : NAN; }   /* p: over the noise in 1 Hz */
 
 gboolean skim_ncdxf_detect(SkimNcdxfDet *d, const SkimNcdxfSlot *s, guint b, const SkimNcdxfWhere *w,
@@ -456,6 +478,7 @@ gboolean skim_ncdxf_detect(SkimNcdxfDet *d, const SkimNcdxfSlot *s, guint b, con
   d->bins = MIN(s->n / BIN, d->max_bins);
   d->ants = s->iq[1] ? 2 : 1;
   d->lead_s = s->lead / d->fs;
+  memset(&d->view, 0, sizeof d->view);
   if (b >= SKIM_NCDXF_N || d->bins * BIN < s->lead + 9.0 * d->fs || !noise(d, s, w->f0, w->df)) { return FALSE; }
   out->noise = 10 * log10(d->ants == 2 ? MIN(d->n0[0], d->n0[1]) : d->n0[0]);
 
@@ -473,19 +496,31 @@ gboolean skim_ncdxf_detect(SkimNcdxfDet *d, const SkimNcdxfSlot *s, guint b, con
   Fit best = { 0 };
   double bf = w->f0, bt = w->t0, bg[MAX_SEG];
   int bj = 0;
+  d->view.nf = MIN((guint)(2 * nf + 1), SKIM_NCDXF_LOOK);
+  d->view.f0 = w->f0 - nf * sf;
+  d->view.df = sf;
+  for (guint a = 0; a < d->ants; a++) { d->view.n0[a] = d->n0[a]; }
   for (int i = -nf; i <= nf; i++) {
     const double f = w->f0 + i * sf;
+    double top = 0;
     tune(d, s, f);
     for (int j = 0; j < nt; j++) {
       Fit o;
       fit(d, p, g[j], ts[j], &o);
+      top = MAX(top, o.score);
       if (o.score > best.score) { best = o; bf = f; bt = ts[j]; bj = j; }
     }
+    if ((guint)(i + nf) < d->view.nf) { d->view.score[i + nf] = (float)top; }
   }
   memcpy(bg, g[bj], sizeof bg);
   g_free(g);
   g_free(ts);
-  if (!(best.score > 0)) { return TRUE; }
+  if (!(best.score > 0)) {                       /* nothing anywhere: what is at the place expected */
+    tune(d, s, bf);
+    fit(d, p, bg, bt, &best);
+    look(d, p, bt, (const Cx *)best.w);
+    return TRUE;
+  }
   for (int pass = 0; pass < (wide ? 2 : 1); pass++) {
     sf /= 2;
     st /= 2;
@@ -505,8 +540,9 @@ gboolean skim_ncdxf_detect(SkimNcdxfDet *d, const SkimNcdxfSlot *s, guint b, con
   out->snr = db(best.pm);
   /* which call is it? */
   tune(d, s, bf);
+  look(d, p, bt, (const Cx *)best.w);
   for (guint o = 0; o < SKIM_NCDXF_N; o++) {
-    const double r = keying(d, &d->tmpl[o], p->word, bt, (const Cx *)best.w);
+    const double r = d->view.key[o];
     if (o == b) { out->match = r; } else { out->rival = MAX(out->rival, r); }
   }
   /* each antenna alone */
@@ -528,7 +564,7 @@ gboolean skim_ncdxf_detect(SkimNcdxfDet *d, const SkimNcdxfSlot *s, guint b, con
     const double T = p->dash[k][1] - p->dash[k][0];
     for (guint a = 0; a < d->ants; a++) { seg(d, d->sum[a], bt + p->dash[k][0], bt + p->dash[k][1], x[a]); }
     const double e = through((const Cx *)best.w, x[0], x[1]), gk = pulse(d, bt + p->dash[k][0], bt + p->dash[k][1]);
-    if (e > DASH_ON * gk * T) { out->dash[k] = db((e - gk * T) / (T * T)); } else { on = FALSE; }
+    if (e > SKIM_NCDXF_DASH_ON * gk * T) { out->dash[k] = db((e - gk * T) / (T * T)); } else { on = FALSE; }
     out->dashes += on;
   }
   return TRUE;

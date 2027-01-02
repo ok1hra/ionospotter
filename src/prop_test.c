@@ -13,7 +13,9 @@
  * and stays out of the history. The index shown is that score ranked once
  * more among every band's (the fifths): it spreads over 0–100, none before
  * 10 to rank among. The opening running is kept over a restart, and every
- * index comes back the same.
+ * index comes back the same. The NCDXF beacons on their own (30 m, no mode
+ * there hears anything): good and poor days of theirs move the band, one that
+ * breaks down does not, and they come back from the file whole.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -53,6 +55,83 @@ static void day_spots(SkimHdProp *p, gint64 t0, guint b, const char *m, guint n,
     skim_hd_prop_spot(p, t, b, m, call, s + (double)(i % 5) - 2);
     skim_hd_prop_spot(p, t + 120, b, m, call, s + (double)(i % 5) - 2);
   }
+}
+
+/* the beacons of 30 m: ten are usually heard, each by its own strength; on a poor
+ * day all 8 dB weaker and in half the turns; `dead` is off the air */
+typedef struct { gint64 t0; int dead; double last; guint asked; } Air;
+static gboolean beacons(guint band, gint64 t0, gint64 t1, SkimHdNcdxfOpening *o, gpointer user) {
+  Air *a = user;
+  memset(o, 0, sizeof *o);
+  if (band != 2) { return FALSE; }
+  a->asked++;
+  o->cycles = (guint)((t1 - t0) / 180);
+  const int d = (int)((t1 - a->t0) / 86400);
+  const gboolean poor = d % 2 == 1;
+  for (guint i = 0; i < SKIM_NCDXF_N; i++) {
+    const gboolean on = i < 10 && (int)i != a->dead;
+    o->b[i].n = o->cycles;
+    o->b[i].heard = on ? o->cycles * (i + 2) / 12 / (poor ? 2 : 1) : 0;
+    o->b[i].snr = on ? 2.0 * i - 6 - (poor ? 8 : 0) + 0.5 * ((d * 7 + i * 3) % 5) : NAN;
+    o->b[i].strength = on ? MAX(1.0, o->b[i].snr + 25) * o->b[i].heard / o->b[i].n : 0;
+    o->b[i].km = 1000.0 * (i + 1);
+  }
+  return TRUE;
+}
+
+/* the last opening's NCDXF of 30 m, and the band's raw score */
+static double bcn_raw(SkimHdProp *p, double *band, double *w, double *calls) {
+  char *h = skim_hd_prop_hist_json(p, "30m", 400);
+  const char *last = g_strrstr(h, "{\"t\":"), *b = last ? strstr(last, "\"NCDXF\":") : NULL;
+  const double r = b ? num(b, "raw") : NAN;
+  if (band) { *band = last ? num(last, "raw") : NAN; }
+  if (w) { *w = b ? num(b, "w") : NAN; }
+  if (calls) { *calls = b ? num(b, "calls") : NAN; }
+  g_free(h);
+  return r;
+}
+
+static void with_beacons(const char *const *names, const double *centre, gint64 t0) {
+  char *dir = skim_test_tmpdir("prop-test-XXXXXX", NULL);
+  SkimHdProp *p = skim_hd_prop_new(names, centre, 3, TRUE, 50.5, 15.0, dir, t0);
+  Air a = { .t0 = t0, .dead = -1 };
+  skim_hd_prop_set_beacons(p, beacons, &a);
+  double good = NAN, poor = NAN, band = NAN, w = NAN, calls = NAN, dead_good = NAN;
+  for (int d = 0; d < 17; d++) {
+    a.dead = d == 16 ? 9 : -1;                   /* a good day, the strongest one broke down */
+    for (gint64 t = t0 + d * 86400; t < t0 + (d + 1) * 86400; t += 60) { skim_hd_prop_minute(p, t, NULL); }
+    const double r = bcn_raw(p, &band, &w, &calls);
+    if (d == 14) { good = r; } else if (d == 15) { poor = r; } else if (d == 16) { dead_good = r; }
+    if (d == 2) { check("the beacons learn first: no score in the first openings", !isfinite(r)); }
+    if (d == 14 || d == 15) { check("the band's score is the beacons' where nothing else decodes", fabs(band - r) < 0.06); }
+  }
+  printf("       the beacons: a good day %.1f, a poor one %.1f, a good one with the strongest beacon off %.1f; weight %.2f, %g heard\n", good, poor, dead_good, w, calls);
+  check("good and poor days of the beacons stand apart (≥ 65, ≤ 35)", good >= 65 && poor <= 35);
+  check("a beacon that broke down does not make a good day poor (≥ 60)", dead_good >= 60);
+  check("ten beacons usually heard weigh as a hundred stations (0.83)", fabs(w - 100.0 / 120.0) < 0.01 && calls == 9);
+  char *x = skim_hd_prop_hist_json(p, "30m", 400);
+  check("the opening running: the beacons so far", strstr(strstr(x, "\"now\":"), "\"NCDXF\":{\"calls\":") != NULL);
+  skim_hd_prop_set_beacons(p, NULL, NULL);
+  skim_hd_prop_free(p);
+  p = skim_hd_prop_new(names, centre, 3, TRUE, 50.5, 15.0, dir, t0 + 17 * 86400);
+  char *y = skim_hd_prop_hist_json(p, "30m", 400);
+  const char *nx = strstr(x, "\"typical\":"), *ny = strstr(y, "\"typical\":");
+  check("… after a restart every score of theirs the same", nx && ny && nx - x == ny - y && strncmp(x, y, (size_t)(nx - x)) == 0);
+  g_free(x);
+  g_free(y);
+  /* and judged on by what the file kept of each beacon */
+  a.dead = -1;
+  skim_hd_prop_set_beacons(p, beacons, &a);
+  for (gint64 t = t0 + 17 * 86400; t < t0 + 18 * 86400; t += 60) { skim_hd_prop_minute(p, t, NULL); }
+  const double after = bcn_raw(p, NULL, NULL, NULL);
+  check("… and a poor day after it is poor (≤ 35)", after <= 35);
+  skim_hd_prop_spot(p, t0 + 18 * 86400, 2, "NCDXF", "OH2B", 3);
+  skim_hd_prop_set_beacons(p, NULL, NULL);
+  x = skim_hd_prop_hist_json(p, "30m", 400);
+  check("a spot is never a beacon", !strstr(strstr(x, "\"now\":"), "NCDXF"));
+  g_free(x);
+  skim_hd_prop_free(p);
+  g_free(dir);
 }
 
 int main(void) {
@@ -179,6 +258,9 @@ int main(void) {
   g_free(b);
   check("an unknown band: no history", skim_hd_prop_hist_json(p, "6m", 30) == NULL);
   skim_hd_prop_free(p);
+
+  printf("== the NCDXF beacons, on a band where nothing else decodes\n");
+  with_beacons(names, centre, t0);
 
   char *cmd = g_strdup_printf("rm -rf '%s'", dir);
   if (system(cmd)) { /* a temp dir left */ }

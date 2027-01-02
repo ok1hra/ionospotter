@@ -3,8 +3,11 @@
 Eighteen transmitters around the world, run by NCDXF with the IARU, take
 turns on five frequencies. IonoSpotter measures each of them wherever a band
 it receives holds one of the five, and Statistics shows how strong each was
-over time (proposed and approved by Dan, 2027-01-02). Nothing is spotted and
-nothing is sent. What the user sees is MANUAL.md "NCDXF beacons".
+over time (proposed and approved by Dan, 2027-01-02). Since the same day the
+waterfall has a palette that shows the detector at work, the map has the
+beacons on it, and the band's conditions count them in. Nothing is spotted and
+nothing is sent, and **nothing of it needs the internet**. What the user sees is
+MANUAL.md "NCDXF beacons", "The NCDXF palette" and "The map".
 
 | File | What is in it |
 | --- | --- |
@@ -13,7 +16,10 @@ nothing is sent. What the user sees is MANUAL.md "NCDXF beacons".
 | `src/headless/ncdxf_synth.c` | a beacon made up, for the gates and the mock |
 | `src/ncdxf_test.c` | gates `ncdxf` (the detector) and `ncdxf-module` |
 | `src/ncdxf_replay_main.c` | `ionospotter-ncdxf-replay`: recordings through the module |
-| `web/ncdxf.js`, `Charts.beacons` in `web/charts.js` | the card in Statistics |
+| `web/ncdxf.js`, `Charts.beacons` in `web/charts.js` | the schedule and the words all of the page uses, the card in Statistics, the map's feed |
+| `web/ncdxf-palette.js` | `NcdxfPal`: the palette over the waterfall |
+| `web/map.js` (`SkMap.beacons`) | the beacons on the map |
+| `src/headless/prop.c` | the beacons in the band's conditions (CONDITIONS.md) |
 
 ## The schedule
 
@@ -59,8 +65,14 @@ power follows the call best:
 
 What is reported is the **SNR in 2500 Hz with the key down** of the 100-W
 signal (`SNR_2500`; Es/N0 of a dot is 21.3 dB more), the level in dBFS (the
-page adds the board's `fs_dbm`), and the weakest dash that stands over the
-noise.
+page adds the board's `fs_dbm`), and the four dashes, each by itself.
+
+**The four powers** (Dan, 2027-01-02: "který z výkonů prochází v jaké síle").
+Each dash of a second is measured alone over the noise and heard from 7 × the
+noise in 1 Hz (`SKIM_NCDXF_DASH_ON`), which is −25.5 dB in 2500 Hz. They
+count from the strongest down to the first that is lost: a pulse in the place
+of the 0.1-W dash is no 0.1 W when the 1 W did not come. On an even path they
+stand 10 dB apart; fading within the four seconds moves them.
 
 ## Heard, maybe, silent
 
@@ -159,13 +171,76 @@ cycles were measured, how many heard, and the means over those heard. Written
 a cycle at a time from the main loop's tick. Disk (Statistics) counts it among
 the statistics.
 
-## NCDXF's list of the silent
+`<state>/ncdxf-power.bin` (about 29 MB, fixed) holds the four powers beside it, in
+rings of the same length: 368 bytes a cycle (a half dB each, 0 = not
+heard), 728 an hour (the mean over the cycles heard, and how many). A file of
+its own and not a wider row: the history kept before 2027-01-02 stays as it
+was, its powers are simply not known.
 
+## NCDXF's list of the silent: an option, off
+
+`[ncdxf] list=true` (Settings → Decoders → NCDXF beacons) fetches
 `https://www.ncdxf.org/beacon/IBPStatus.csv`, once a day at most (they ask
 for that), by libcurl on the thread `skim-ncdxf`, kept as `ncdxf-status.csv`.
-Not fetched: a beacon is simply "not heard". The list only dims a row and
-writes *off* there; a beacon on the list is still measured. The test signal
-(`type=mock`) fetches nothing; `SKIM_NCDXF_URL` is the gates' stand-in.
+**Off unless the user switches it on, and nothing may depend on it** (Dan,
+2027-01-02: "stahování seznamu majáků z ncdxf má být jako option, na které
+nestojí žádná funkcionalita — ionospotter je konstruován jako offline
+nástroj"). Off, or not fetched: a beacon is simply "not heard", and a list kept
+from before is not shown. The list only dims a row and writes *off* there; a
+beacon on it is measured, drawn and counted as any other. The conditions do not
+read it: what a beacon that broke down does to them is taken care of by their
+median (CONDITIONS.md). The test signal (`type=mock`) fetches nothing;
+`SKIM_NCDXF_URL` is the gates' stand-in.
+
+## The palette
+
+**NCDXF** in the waterfall's bar (there while a band holds one of the five
+frequencies, `Wf.bandsAt`), *watch the detector* in Statistics, or a link
+`#listen=18110000&mode=NCDXF`. It measures nothing: it draws what the detector
+looked at and decided, from `/api/ncdxf?scope=<band>&since=<seq>` once a second.
+From the top:
+
+- whose turn it is, by the schedule and the station's clock; where it stands,
+  how far, which way, who comes next;
+- **the slot running**: the power at the beacon's place, a dot's length every
+  half a dot, in dB over the noise of the slot before; behind it the call's
+  dots and dashes and the four powers as they should come. Only for a beacon
+  whose place is known, and only kept while somebody asks (6 s, `WATCH_US`);
+- **the turn before** with its verdict, the same trace at the place found;
+- **which power got through**: the four as bars in dB, a line at the least a
+  dash needs;
+- **where**: the score at each frequency looked at, with the lines for maybe
+  and heard; **whose**: how well the keying is each of the eighteen calls;
+- the numbers: score, likeness, off frequency in Hz and ppm, when it came and
+  how long its way takes, each antenna alone, the noise, how widely it was
+  looked for;
+- **every beacon's last turn on every band**, the cell framed where it sends
+  now. A band's name switches the palette to it.
+
+On the waterfall a faint line marks each slot and each turn gets its call (and
+its dB, when heard) beside the frequency. Its speaker is the bar's own, CW in
+250 Hz (`Wf.timeListen`, as TIME's). A frequency that is not measured
+(`[ncdxf] enabled=false`) opens all the same and says so.
+
+`SkimNcdxfView` is the detector's second output: filled by `skim_ncdxf_detect`
+as it goes, read by nobody but the palette; it changes no verdict.
+
+## On the map
+
+The eighteen beacons where they stand (Dan, 2027-01-02: "nevýrazné ty, co
+nejsou slyšet, výrazné ty, co slyšet jsou, a mají se podle časového plánu měnit
+značky, ideálně na to přidat filtr"). A mast: filled = heard in its last turn, an
+outline = heard within the hour but not then, small and faint = not heard. Its
+colour is the band that carries it best. A ring in a band's colour: it sends
+there now; every ten seconds the rings move on. The layer *NCDXF* and beside it
+the filter: all, heard only, or one band.
+
+They lie on a canvas of their own over the map (`.map-bcn`), so a turn redraws
+nothing else. Their marks keep the spots' labels off, their calls take only what
+room is left. They never widen the automatic zoom and are in no count. Under
+heat and VOACAP they are off. `ncdxf.js` asks `/api/ncdxf?now=1&since=` once a
+slot, 2.5 s after it ended, and only while the map is looked at with the layer on.
+The Panorama and a map in a frame get no data and show no button.
 
 ## The API
 
@@ -178,14 +253,48 @@ axis (at most 2000; the same question within 20 s is answered from memory).
  "band":"20m", "off_at":"2026-12-16", "t0":…, "step_s":720, "n":120,
  "beacons":[{"call":"OH2B","place":"Lohja, Finland","cont":"EU","at":130,"off":false,"km":1300,
    "st":"hh-.", "snr":[-3.5,…], "dash":"3200", "heard":[4,…], "n":[4,…]}, …18],
- "one":{"call":"OH2B","bands":{"20m":{"st":…,"snr":…,"lvl":[-98,…],"dash":…,"heard":…,"n":…}}}}
+ "one":{"call":"OH2B","bands":{"20m":{"st":…,"snr":…,"lvl":[-98,…],"dash":…,"heard":…,"n":…}},
+        "watts":[{"snr":[-3.5,…],"heard":[4,…]}, …4]}}
 ```
 
 `st` a letter a bucket: h heard, - listened in vain, . not measured. `dash`
 1 … 4 = heard down to 100, 10, 1, 0.1 W (not in the hours' ring). `heard` and
-`n` only when a bucket holds more than one cycle. The distances are in
-hundreds of km from the middle of the locator's square, for everyone.
-status.json has `ncdxf` {on, bands}.
+`n` only when a bucket holds more than one cycle. `watts`: the one beacon's 100, 10,
+1 and 0.1 W on the band asked for. The distances (hundreds of km) and the
+bearings `az` are from the middle of the locator's 4-character square, for
+everyone. status.json has `ncdxf` {on, bands}.
+
+`band=all`: each beacon on the band that carried it best in each bucket; `best` a
+character a bucket (0 … 4 = 20, 17, 15, 12, 10 m, `.` none), `on` every band it was
+heard on, a base-32 digit a bucket (bit 0 = 20 m …). `watts` is then of the best
+band.
+
+`?now=1[&since=<seq>]`: every beacon's last turn on every band, for the map.
+`seq` goes up with each slot decided; `beacons` is left out while it is the one
+given.
+
+```
+{"on":true, "now":<ms>, "bands":[…], "seq":41,
+ "beacons":[{"call":"OH2B","place":…,"cont":"EU","off":false,"km":1300,"az":23,"lat":60.31,"lon":24.38,
+   "on":{"20m":{"st":"h","at":<utc>,"heard":<utc>,"snr":-3.5,"w":[-3.1,-13.8]}}}, …18 in the schedule's order]}
+```
+
+`w`: dB of 100, 10, 1, 0.1 W down to the first that was lost; `heard`, `snr`, `w` only
+when it was heard within the hour. `?scope=20m[&since=]` adds what the palette draws:
+`live` (the slot running) and `last` (the one decided, only while it is new). The
+arrival is in whole milliseconds.
+
+```
+"band":"20m", "khz":14100, "maybe":8, "heard":14, "wide":20, "key":0.30,          the limits
+"live":{"utc":…,"call":"OH2B","known":true,"marks":[[0,162],…]  ms, the call and the four dashes
+        "hz":1.2,"t_ms":74,"from_ms":-189,"step_ms":27,"v":[dB over the noise,…]},
+"last":{"utc":…,"call":…,"st":"h|m|-","wide":false,"long":false,"marks":…,
+        "score":31.2,"match":0.88,"rival":0.41,"hz":1.2,"ppm":0.085,"t_ms":74,
+        "snr":-3.5,"a":-4.1,"b":-9.0,"noise":-142.3 (dBFS in 1 Hz),
+        "dashes":2,"w":[-3.1,-13.8,null,null],"w_min":-25.5,
+        "look":{"hz","pm_hz","t_ms","t2_ms" (the long way round),"pm_ms"},
+        "trace":{"from_ms","step_ms","v"}, "by_hz":{"from","step","v"}, "keys":[18]}
+```
 
 ## Tried and left
 
@@ -197,3 +306,7 @@ status.json has `ncdxf` {on, bands}.
 - **Showing maybes**: at a score of 8 about 1.4 % of the slots of silent
   beacons pass.
 - **Beacons as spots**: they are always there and call nobody.
+- **NCDXF's list in the conditions** (leave out who is off the air): a function
+  hanging on a download. The weighted median does without it.
+- **Yellow for the palette's colour**: it differs best from the other modes',
+  but it is the watched calls' gold. `--ncdxf` is teal.

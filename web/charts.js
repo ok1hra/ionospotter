@@ -32,8 +32,10 @@ const Charts = (() => {
     return l;
   }
   // one plot frame for every chart: their time axes line up under each other
-  // (the right margin holds the CPU chart's second axis)
-  const ML = 48, MR = 46;
+  // (the right margin holds the CPU chart's second axis, and where there is room
+  // for it a beacon's distance and bearing: frame() sets it, the same for one width)
+  const ML = 48;
+  let MR = 46;
 
   // ---- one crosshair for every chart -------------------------------------------------
   // The charts share their buckets (one time axis). The cursor over any of them
@@ -70,6 +72,7 @@ const Charts = (() => {
   // off after a run of them, Safari has none, any page at its bottom) jumped.
   function frame(box, height) {
     const W = Math.max(box.clientWidth, 280);
+    MR = W < 700 ? 46 : 80;
     const svg = el('svg', { viewBox: `0 0 ${W} ${height}`, height, role: 'img' });
     box.replaceChildren(svg);
     return { svg, W, H: height };
@@ -531,24 +534,31 @@ const Charts = (() => {
   }
 
   // ---- the NCDXF beacons: a row each (ncdxf.js) ---------------------------------------
-  // rows: [{ name, right, dim, st: a letter a bucket (h heard, - listened in vain,
+  // rows: [{ name, right, az (its bearing: an arrow after it, and the degrees where the
+  // margin has room), dim, hue: [the colour of each bar] in place of the ramp's, st: a letter a bucket (h heard, - listened in vain,
   // . not measured), v: [dB|null], part: [0–1|null] }]. Heard: a bar in the ramp's
   // colour, as high as the share of its turns it was heard in; listened in vain: a
   // thin line; not measured: nothing. opts: lo, hi (the ramp's ends, dB), sel (the
-  // row marked), pick(name), tip(row, i) → rows of the tip, head (over the right column).
+  // row marked), pick(name) or none, tip(row, i) → rows of the tip, head (over the right column).
   function beacons(box, x, rows, opts) {
     const rowH = 16, top = 16, barH = 12;
     const { svg, W, H } = frame(box, top + rows.length * rowH + 24);
     const l = ML, pw = W - ML - MR, n = x.t.length, cw = pw / n, gap = cw > 4 ? 1 : 0;
     const plotB = top + rows.length * rowH;
-    const lo = css('--seq-lo'), hi = css('--seq-hi'), color = (v) => mix(lo, hi, 0.25 + 0.75 * Math.min(1, Math.max(0, (v - opts.lo) / (opts.hi - opts.lo))));
+    const lo = css('--seq-lo'), hi = css('--seq-hi'), color = (v, hue) => mix(lo, hue || hi, 0.25 + 0.75 * Math.min(1, Math.max(0, (v - opts.lo) / (opts.hi - opts.lo))));
     if (opts.head) el('text', { x: W - MR + 6, y: 11, 'font-size': 10, fill: css('--tick') }, svg).textContent = opts.head;
     rows.forEach((r, j) => {
       const y = top + j * rowH, mid = y + rowH / 2, on = r.name === opts.sel;
-      if (on) el('rect', { x: 0, y, width: W, height: rowH, fill: css('--layer-2') }, svg);
+      if (on) el('rect', { x: 0, y, width: r.az != null && MR < 60 ? W + 10 : W, height: rowH, fill: css('--layer-2') }, svg);
       const t = el('text', { x: l - 6, y: mid + 4, 'text-anchor': 'end', 'font-size': 11, 'font-weight': on ? 600 : 400, fill: r.dim ? css('--tick') : css('--text') }, svg);
       t.textContent = r.name;
-      el('text', { x: W - MR + 6, y: mid + 4, 'font-size': 11, fill: css('--tick') }, svg).textContent = r.right;
+      const rt = el('text', { x: r.az == null ? W - MR + 6 : W - MR + 41, y: mid + 4, 'font-size': 11, 'text-anchor': r.az == null ? 'start' : 'end', fill: css('--tick') }, svg);
+      rt.textContent = r.right;
+      if (r.az != null) {
+        const ax = W - MR + (MR > 60 ? 73 : 50);
+        if (MR > 60) el('text', { x: W - MR + 67, y: mid + 4, 'font-size': 11, 'text-anchor': 'end', fill: css('--tick') }, svg).textContent = `${r.az}°`;
+        el('text', { x: ax, y: mid + 4, 'font-size': 12, 'text-anchor': 'middle', fill: css('--tick'), transform: `rotate(${r.az} ${ax} ${mid})` }, svg).textContent = '↑';
+      }
       let d = '', from = -1;
       for (let i = 0; i <= n; i++) {
         const c = r.st[i];
@@ -559,7 +569,7 @@ const Charts = (() => {
       for (let i = 0; i < n; i++) {
         if (r.v[i] == null) continue;
         const h = Math.max(4, Math.round(barH * (r.part[i] ?? 1)));
-        el('rect', { x: (l + i * cw).toFixed(2), y: y + (rowH - h) / 2, width: Math.max(0.8, cw - gap).toFixed(2), height: h, fill: color(r.v[i]) }, svg);
+        el('rect', { x: (l + i * cw).toFixed(2), y: y + (rowH - h) / 2, width: Math.max(0.8, cw - gap).toFixed(2), height: h, fill: color(r.v[i], r.hue && r.hue[i]) }, svg);
       }
     });
     xAxis(svg, x, l, pw, plotB, H);
@@ -570,7 +580,7 @@ const Charts = (() => {
       const q = svg.getBoundingClientRect(), mx = ((e.clientX - q.left) * W) / q.width, my = ((e.clientY - q.top) * H) / q.height;
       return { j: Math.floor((my - top) / rowH), i: mx < l || mx > l + pw ? -1 : Math.min(n - 1, Math.floor((mx - l) / cw)), my };
     };
-    const hit = el('rect', { x: 0, y: top, width: W, height: plotB - top, fill: 'transparent', style: 'cursor:pointer' }, svg);
+    const hit = el('rect', { x: 0, y: top, width: W, height: plotB - top, fill: 'transparent', ...(opts.pick ? { style: 'cursor:pointer' } : {}) }, svg);
     hit.addEventListener('pointermove', (e) => {
       const { j, i } = at(e), r = rows[j];
       if (!r) return;
@@ -581,7 +591,7 @@ const Charts = (() => {
       tt.show(l + (i + 0.5) * cw, top + j * rowH, `${r.name} · ${x.label(i)}`, opts.tip(r, i));
     });
     hit.addEventListener('pointerleave', () => { tt.hide(); mark.setAttribute('visibility', 'hidden'); syncOff(); });
-    hit.addEventListener('click', (e) => { const r = rows[at(e).j]; if (r) opts.pick(r.name); });
+    hit.addEventListener('click', (e) => { const r = rows[at(e).j]; if (r && opts.pick) opts.pick(r.name); });
   }
 
   // ---- stacked areas under a total line, crosshair tooltip --------------------------

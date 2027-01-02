@@ -86,7 +86,29 @@ void     skim_ncdxf_det_free(SkimNcdxfDet *d);
 gboolean skim_ncdxf_detect(SkimNcdxfDet *d, const SkimNcdxfSlot *s, guint b, const SkimNcdxfWhere *w,
                            SkimNcdxfHit *out);
 
-/* The great circle between two places, km. */
+/* A dash is heard at so many times the noise in 1 Hz: −25.5 dB in 2500 Hz. */
+#define SKIM_NCDXF_DASH_ON 7.0
+
+/* What the last skim_ncdxf_detect went by, for who wants to watch it work (the
+ * waterfall's palette NCDXF): the power at the place found, a dot's length at a
+ * time; the best score at each frequency looked at; how well the keying is that
+ * of each of the eighteen calls. */
+#define SKIM_NCDXF_TRACE   352u
+#define SKIM_NCDXF_LOOK    480u
+#define SKIM_NCDXF_TRACE_T0 (-0.2)      /* the first one's middle, s after the slot's start */
+typedef struct {
+  guint  n;                             /* the trace: one every half a dot        */
+  gint8  db[SKIM_NCDXF_TRACE];          /* dB over the noise a dot holds          */
+  guint  nf;                            /* the search: nf frequencies from f0, every df Hz */
+  double f0, df;
+  float  score[SKIM_NCDXF_LOOK];
+  double key[SKIM_NCDXF_N];             /* match, for each call                   */
+  double n0[2];                         /* the noise density of each antenna (FS²/Hz), 0 = not there */
+} SkimNcdxfView;
+const SkimNcdxfView *skim_ncdxf_det_view(const SkimNcdxfDet *d);
+
+/* The great circle between two places, km, and the bearing it leaves the first by, °. */
 double skim_ncdxf_km(double lat1, double lon1, double lat2, double lon2);
+double skim_ncdxf_az(double lat1, double lon1, double lat2, double lon2);
 
 G_END_DECLS

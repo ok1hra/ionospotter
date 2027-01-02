@@ -12,7 +12,7 @@
 #include "json.h"
 #include "schedule.h"
 
-const char *const SKIM_PROP_MODE[SKIM_PROP_MODES] = { "CW", "RTTY", "FT8", "FT4", "JS8", "WSPR", "JTTY", "OHF" };
+const char *const SKIM_PROP_MODE[SKIM_PROP_MODES] = { "CW", "RTTY", "FT8", "FT4", "JS8", "WSPR", "JTTY", "OHF", "NCDXF" };
 
 #define HIST_N        30             /* openings a rank is taken against     */
 #define HIST_MIN      5              /* … at least, else "learning"          */
@@ -27,7 +27,16 @@ const char *const SKIM_PROP_MODE[SKIM_PROP_MODES] = { "CW", "RTTY", "FT8", "FT4"
 #define POOL_TIE      1.0f           /* scores a point apart or less: the same  */
 #define WEIGHT_N0     20.0f          /* a mode's weight: n / (n + 20) stations  */
 
+#define BEACON_X      10u            /* a beacon weighs as so many stations  */
+#define BEACON_MIN    4u             /* heard in so many turns of an opening: heard there */
+
 enum { F_PARTIAL = 1, F_CONTEST = 2 };
+
+/* The beacons of one opening (an NCDXF record's): each against its own past. */
+typedef struct {
+  float   v[SKIM_NCDXF_N];           /* its strength (ncdxf.h), NAN = not measured */
+  guint16 heard[SKIM_NCDXF_N];       /* the turns it was heard in            */
+} Bcn;
 
 typedef struct {
   guint  n;                          /* spots                                */
@@ -61,6 +70,7 @@ typedef struct {
                                       * worked out, never kept)              */
   float  w;                          /* a mode's weight in its band's score
                                       * (mode_weight; worked out, never kept) */
+  guint  bcn;                        /* an NCDXF record's beacons: p->bcn's index + 1, 0 = none */
 } Rec;
 
 struct _SkimHdProp {
@@ -71,6 +81,9 @@ struct _SkimHdProp {
   double     lat, lon;
   char      *dir;
   GArray    *hist;                   /* Rec, oldest first                    */
+  GArray    *bcn;                    /* Bcn, the NCDXF records'              */
+  SkimHdPropBeaconsCb beacons;
+  gpointer   beacons_user;
   gint64     saved;
 };
 
@@ -189,6 +202,28 @@ static void rec_line(GString *o, const SkimHdProp *p, const Rec *r) {
   g_string_append_printf(o, "%" G_GINT64_FORMAT "\t%s\t%s\t%u\t%u\t%u\t%u\t%u\t%.1f\t%.0f\t%u\t%u\t%.1f\n",
                          r->t, p->band[r->band].name, r->mode == BAND_REC ? "*" : SKIM_PROP_MODE[r->mode],
                          r->on, r->act, r->len, r->calls, r->spots, r->snr, r->km, r->dxcc, r->flags, r->idx);
+  if (!r->bcn) { return; }
+  const Bcn *b = &g_array_index(p->bcn, Bcn, r->bcn - 1);
+  o->str[o->len - 1] = '\t';                     /* one column more: heard:strength of each beacon */
+  for (guint i = 0; i < SKIM_NCDXF_N; i++) {
+    if (i) { g_string_append_c(o, ','); }
+    if (isfinite(b->v[i])) { g_string_append_printf(o, "%u:%.2f", b->heard[i], b->v[i]); } else { g_string_append_c(o, '-'); }
+  }
+  g_string_append_c(o, '\n');
+}
+
+static guint bcn_read(SkimHdProp *p, const char *s) {
+  Bcn b;
+  char **f = g_strsplit(s, ",", -1);
+  const guint n = g_strv_length(f);
+  for (guint i = 0; i < SKIM_NCDXF_N; i++) {
+    const char *c = i < n ? strchr(f[i], ':') : NULL;
+    b.heard[i] = c ? (guint16)atoi(f[i]) : 0;
+    b.v[i] = c ? (float)g_ascii_strtod(c + 1, NULL) : NAN;
+  }
+  g_strfreev(f);
+  g_array_append_val(p->bcn, b);
+  return p->bcn->len;
 }
 
 static void hist_load(SkimHdProp *p, gint64 now) {
@@ -217,6 +252,7 @@ static void hist_load(SkimHdProp *p, gint64 now) {
         r.dxcc = (guint16)atoi(f[10]);
         r.flags = (guint8)atoi(f[11]);
         r.idx = (float)g_ascii_strtod(f[12], NULL);
+        if (m == SKIM_PROP_NCDXF) { r.bcn = bcn_read(p, f[13] ? f[13] : ""); }
         g_array_append_val(p->hist, r);
       } else {
         dropped = TRUE;      /* too old — a band no longer received stays out too */
@@ -290,6 +326,12 @@ static float mode_weight(float usual) {
   return usual > 0 ? usual / (usual + WEIGHT_N0) : 0.0f;
 }
 
+/* The beacons count by how many of them are usually heard, each as BEACON_X
+ * stations: two heard weigh as twenty stations of a mode, ten as a hundred —
+ * there are eighteen in all, but each is the same transmitter at the same
+ * power every three minutes, where a station is on the air when it likes. */
+static guint stations_of(const Rec *r) { return r->mode == SKIM_PROP_NCDXF ? r->calls * BEACON_X : r->calls; }
+
 /* The band's score from its n mode records: their scores weighted, the full
  * ones when there are any; where none weighs anything (no mode usually hears
  * a station), their plain mean. */
@@ -326,7 +368,7 @@ static void weights_fill(SkimHdProp *p) {
       memcpy(tmp, c->c, sizeof(float) * c->n);
       r->w = c->n >= HIST_MIN ? mode_weight(median(tmp, c->n)) : 0.0f;
       if (!(r->flags & F_PARTIAL)) {
-        c->c[c->pos] = (float)r->calls;
+        c->c[c->pos] = (float)stations_of(r);
         c->pos = (c->pos + 1) % HIST_N;
         c->n = MIN(c->n + 1, (guint)HIST_N);
       }
@@ -413,6 +455,83 @@ static void acc_reset(ModeAcc *m) {
   m->on = m->spots = 0;
 }
 
+/* The beacons over [t0, t1), if anything was measured: the record's numbers. */
+static gboolean bcn_rec(const SkimHdNcdxfOpening *e, Rec *r, Bcn *b) {
+  float snr[SKIM_NCDXF_N], km[SKIM_NCDXF_N];
+  guint ns = 0, nk = 0, turns = 0;
+  r->on = (guint16)MIN(e->cycles * SKIM_NCDXF_CYCLE_S / 60, 65535u);
+  for (guint i = 0; i < SKIM_NCDXF_N; i++) {
+    b->v[i] = NAN;
+    b->heard[i] = 0;
+    if (!e->b[i].n) { continue; }
+    b->v[i] = (float)e->b[i].strength;
+    b->heard[i] = (guint16)MIN(e->b[i].heard, 65535u);
+    turns += e->b[i].n;
+    r->spots += e->b[i].heard;
+    if (e->b[i].heard < BEACON_MIN) { continue; }
+    r->calls++;
+    if (isfinite(e->b[i].snr)) { snr[ns++] = (float)e->b[i].snr; }
+    if (isfinite(e->b[i].km)) { km[nk++] = (float)e->b[i].km; }
+  }
+  r->act = (guint16)(turns ? (r->on * r->spots + turns / 2) / turns : 0);   /* the share of the turns heard */
+  r->snr = median(snr, ns);
+  r->km = median(km, nk);
+  return turns > 0;
+}
+
+/* Each beacon's strength ranked against its own in the band's last full
+ * openings, and of these ranks the weighted median, the weights the turns each
+ * is usually heard in. The median and not the mean: a beacon that broke down or
+ * came back looks like a band that closed or opened, nobody here can tell them
+ * apart (NCDXF's list would, but nothing may hang on the internet), and it is
+ * one among the many. What a beacon sends is the same in a contest. Too few
+ * openings: NAN. */
+typedef struct { float x; double w; } Rank;
+
+static int cmp_rank(const void *a, const void *b) {
+  const float x = ((const Rank *)a)->x, y = ((const Rank *)b)->x;
+  return x < y ? -1 : x > y;
+}
+
+static float bcn_idx(const SkimHdProp *p, guint band, const Bcn *b) {
+  float v[SKIM_NCDXF_N][HIST_N];
+  guint n[SKIM_NCDXF_N] = { 0 }, heard[SKIM_NCDXF_N] = { 0 }, seen = 0;
+  for (guint i = p->hist->len; i-- > 0 && seen < HIST_N;) {
+    const Rec *r = &g_array_index(p->hist, Rec, i);
+    if (r->band != band || r->mode != SKIM_PROP_NCDXF || (r->flags & F_PARTIAL) || !r->bcn) { continue; }
+    const Bcn *o = &g_array_index(p->bcn, Bcn, r->bcn - 1);
+    for (guint k = 0; k < SKIM_NCDXF_N; k++) {
+      if (isfinite(o->v[k])) { v[k][n[k]++] = o->v[k]; heard[k] += o->heard[k]; }
+    }
+    seen++;
+  }
+  Rank r[SKIM_NCDXF_N];
+  guint nr = 0;
+  double sw = 0;
+  for (guint k = 0; k < SKIM_NCDXF_N; k++) {
+    if (!isfinite(b->v[k]) || n[k] < HIST_MIN) { continue; }
+    r[nr] = (Rank){ (float)pct(b->v[k], v[k], n[k]), mode_weight((float)heard[k] / (float)n[k]) };
+    sw += r[nr++].w;
+  }
+  if (!nr) { return NAN; }
+  if (!(sw > 0)) {                               /* none of them is ever heard: all alike */
+    for (guint i = 0; i < nr; i++) { r[i].w = 1; }
+    sw = nr;
+  }
+  qsort(r, nr, sizeof *r, cmp_rank);
+  /* where half the weight lies; between two when it lies there exactly */
+  double c = 0, x = r[nr - 1].x;
+  for (guint i = 0; i < nr; i++) {
+    c += r[i].w;
+    if (c < sw / 2 - 1e-9) { continue; }
+    guint j = i;
+    if (c <= sw / 2 + 1e-9) { for (j = i + 1; j < nr - 1 && !(r[j].w > 0);) { j++; } j = MIN(j, nr - 1); }
+    x = 0.5 * (r[i].x + r[j].x);
+    break;
+  }
+  return rintf((float)x * 10.0f) / 10.0f;
+}
+
 static void finish(SkimHdProp *p, guint bi, gint64 tc) {
   PBand *b = &p->band[bi];
   const guint len = (guint)CLAMP((tc - b->open_t) / 60, 1, 65535);
@@ -479,6 +598,21 @@ static void finish(SkimHdProp *p, guint bi, gint64 tc) {
     if (r.flags & F_CONTEST) { bflags |= F_CONTEST; }
     recs[nr++] = r;
   }
+  SkimHdNcdxfOpening e;
+  if (p->beacons && p->beacons(bi, b->open_t, tc, &e, p->beacons_user)) {
+    Rec r = { .t = tc, .band = (guint8)bi, .mode = SKIM_PROP_NCDXF, .len = (guint16)len };
+    Bcn x;
+    if (bcn_rec(&e, &r, &x)) {
+      if (r.on < FULL_SHARE * MAX(len, DAY_MIN - 60)) { r.flags |= F_PARTIAL; npart++; }
+      r.idx = bcn_idx(p, bi, &x);
+      Past h;
+      past_of(p, bi, SKIM_PROP_NCDXF, &h);
+      r.w = h.n >= HIST_MIN ? mode_weight(BEACON_X * median(h.calls, h.n)) : 0.0f;
+      g_array_append_val(p->bcn, x);
+      r.bcn = p->bcn->len;
+      recs[nr++] = r;
+    }
+  }
   for (guint k = 0; k < SKIM_PROP_MODES; k++) { acc_reset(&b->m[k]); }
   if (!nr) { return; }
   Rec br = { .t = tc, .band = (guint8)bi, .mode = BAND_REC, .len = (guint16)len, .flags = bflags };
@@ -489,6 +623,7 @@ static void finish(SkimHdProp *p, guint bi, gint64 tc) {
   for (guint i = 0; i < nr; i++) {
     br.on = MAX(br.on, recs[i].on);
     br.act = MAX(br.act, recs[i].act);
+    if (recs[i].mode == SKIM_PROP_NCDXF) { continue; }   /* no stations, no spots */
     br.calls += recs[i].calls;
     br.spots += recs[i].spots;
   }
@@ -579,6 +714,7 @@ SkimHdProp *skim_hd_prop_new(const char *const *names, const double *centre_hz, 
   p->lon = lon;
   p->dir = g_strdup(dir);
   p->hist = g_array_new(FALSE, FALSE, sizeof(Rec));
+  p->bcn = g_array_new(FALSE, FALSE, sizeof(Bcn));
   p->saved = now;
   if (dir) { g_mkdir_with_parents(dir, 0755); }
   for (guint i = 0; i < p->nb; i++) {
@@ -607,16 +743,25 @@ void skim_hd_prop_free(SkimHdProp *p) {
     for (guint k = 0; k < SKIM_PROP_MODES; k++) { g_hash_table_unref(p->band[i].m[k].calls); }
   }
   g_array_unref(p->hist);
+  g_array_unref(p->bcn);
   g_free(p->band);
   g_free(p->dir);
   g_mutex_clear(&p->lock);
   g_free(p);
 }
 
+void skim_hd_prop_set_beacons(SkimHdProp *p, SkimHdPropBeaconsCb cb, gpointer user) {
+  if (!p) { return; }
+  g_mutex_lock(&p->lock);
+  p->beacons = cb;
+  p->beacons_user = user;
+  g_mutex_unlock(&p->lock);
+}
+
 void skim_hd_prop_spot(SkimHdProp *p, gint64 t, guint band, const char *mode, const char *call,
                        double snr_db) {
   const int k = mode_of(mode);
-  if (!p || band >= p->nb || k < 0 || !call || !call[0]) { return; }
+  if (!p || band >= p->nb || k < 0 || k == SKIM_PROP_NCDXF || !call || !call[0]) { return; }
   const int dx = dx_of(call);                    /* outside the lock: a map lookup */
   g_mutex_lock(&p->lock);
   PBand *b = &p->band[band];
@@ -645,7 +790,7 @@ void skim_hd_prop_minute(SkimHdProp *p, gint64 t, const guint *on) {
       b->open_t = b->next;
       b->next = next_close(p, b, b->next);
     }
-    for (guint k = 0; on && k < SKIM_PROP_MODES; k++) {
+    for (guint k = 0; on && k < SKIM_PROP_NCDXF; k++) {
       ModeAcc *m = &b->m[k];
       if ((on[i] & (1u << k)) && t / 60 != m->on_last) {
         m->on++;
@@ -716,6 +861,17 @@ char *skim_hd_prop_hist_json(SkimHdProp *p, const char *band, guint days) {
   const int bi = band_of(p, band);
   if (bi < 0) { g_mutex_unlock(&p->lock); return NULL; }
   const PBand *b = &p->band[bi];
+  /* the beacons so far are read from their file: not while the spots wait */
+  SkimHdNcdxfOpening e;
+  gboolean bcn = FALSE;
+  if (p->beacons) {
+    const SkimHdPropBeaconsCb cb = p->beacons;
+    const gpointer user = p->beacons_user;
+    const gint64 t0 = b->open_t, t1 = MIN(g_get_real_time() / G_USEC_PER_SEC, b->next);
+    g_mutex_unlock(&p->lock);
+    bcn = cb((guint)bi, t0, t1, &e, user);
+    g_mutex_lock(&p->lock);
+  }
   const gint64 from = g_get_real_time() / G_USEC_PER_SEC - (gint64)MAX(days, 1u) * 86400;
   GString *o = g_string_new("{\"band\":\"");
   skim_json_append(o, b->name);
@@ -768,6 +924,12 @@ char *skim_hd_prop_hist_json(SkimHdProp *p, const char *band, guint days) {
     g_string_append_printf(o, "%s\"%s\":{\"calls\":%u,\"spots\":%u,\"on\":%u,\"act\":%u}", nn++ ? "," : "",
                            SKIM_PROP_MODE[k], g_hash_table_size(m->calls), m->spots, m->on,
                            popcount(m->act, sizeof(m->act)));
+  }
+  Rec nr = { 0 };
+  Bcn nb;
+  if (bcn && bcn_rec(&e, &nr, &nb)) {
+    g_string_append_printf(o, "%s\"%s\":{\"calls\":%u,\"spots\":%u,\"on\":%u,\"act\":%u}", nn++ ? "," : "",
+                           SKIM_PROP_MODE[SKIM_PROP_NCDXF], nr.calls, nr.spots, nr.on, nr.act);
   }
   g_string_append(o, "}}");
   g_mutex_unlock(&p->lock);
