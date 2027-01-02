@@ -839,7 +839,7 @@ page, its static files (.js .css .svg .woff2 .png .bin), status.json,
 /api/spots, /api/ft8|js8|wspr|jtty|ohf, /api/visitor (since 2026-12-29 the
 server answers it itself), /api/banner,
 /banner.img, the Statistics' stats.json, /api/phase_hist, /api/phase,
-/api/prop and /api/voacap, the Time signals' /api/time, and the socket /ws/waterfall — never a POST, any
+/api/prop, /api/ncdxf and /api/voacap, the Time signals' /api/time, and the socket /ws/waterfall — never a POST, any
 other /api/ or /ws/ (/api/config, /api/log, /api/db, /api/visitors,
 /api/inbox), Fast RX (rx.html), link.html.
 

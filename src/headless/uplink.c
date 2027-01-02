@@ -186,6 +186,7 @@ static const char *const RELAY_GET[] = {
    * station's pages inside the server's; until then no stats.json, as its
    * 1.4 MB went unpacked: gzip takes them to 90 kB) */
   "/stats.json", "/api/phase_hist", "/api/phase", "/api/prop", "/api/voacap",
+  "/api/ncdxf",                      /* Statistics → NCDXF beacons */
   "/api/time",                       /* Time signals, whole milliseconds as for any visitor from outside */
   NULL,
 };

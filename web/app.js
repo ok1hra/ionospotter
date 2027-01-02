@@ -2314,6 +2314,8 @@ function renderStats() {
   Charts.setNight(stats.night);
   const x = { t, spanH: stats.hours, label, step: d.step_min * 60, site,
               sun: typeof SkMap !== 'undefined' ? { at: SkMap.subsolar, alt: SkMap.sunAlt } : null };
+  stats.x = x;
+  Ncdxf.draw();
   renderTimebar(d);
   const per = d.step_min % 1440 === 0 ? `${d.step_min / 1440}-day` : d.step_min % 60 === 0
     ? `${d.step_min / 60}-hour` : `${d.step_min}-minute`;
@@ -3603,6 +3605,7 @@ tabs.stats = {
     }
     stats.at = Date.now();
     renderStats();
+    Ncdxf.load(force);
     fetchLoss(force);
     renderStatsVisitors(force);
     renderStatsWspr(force);
@@ -4351,6 +4354,20 @@ function wsprShow() {
   ft8Show(named);
   js8Show(named);
   ohfShow(named);
+  ncdxfShow(named);
+}
+
+// NCDXF beacons (Settings → Decoders): the beacon frequencies the bands as edited hold
+// (ncdxf.c's rule: 45 % of the rate around a centre, less 500 Hz; the first receiver once)
+const NCDXF_KHZ = [['20m', 14100], ['17m', 18110], ['15m', 21150], ['12m', 24930], ['10m', 28200]];
+function ncdxfShow(bands) {
+  const el = $('#ncdxf-note'), n = status && status.ncdxf;
+  if (!el) return;
+  const got = NCDXF_KHZ.filter(([, k]) => bands.some((b) => Math.abs(k * 1000 - b.hz) <= 0.45 * (b.rate || bandRate()) - 500));
+  const run = n && n.on ? ` · heard in the last hour: ${n.bands.map((b) => `${esc(b.band)} ${b.measured ? `${b.heard} of ${b.measured}` : '–'}`).join(', ')}` : '';
+  el.innerHTML = (got.length
+    ? `Measured on ${got.map(([b, k]) => `<b>${b}</b> ${fmtKhz(k)}`).join(', ')}`
+    : 'Not measured now: no band received holds a beacon frequency at its rate') + digRun(run);
 }
 // OHF (Settings → Decoders → OHF): its dials the bands as edited take, and how it runs
 function ohfShow(bands) {

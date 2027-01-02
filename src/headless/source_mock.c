@@ -19,7 +19,9 @@
  * late on purpose (MOCK_LATE_US), so the page has something to find. It has
  * nothing else in it, and may have a rate of its own (rate=). On both
  * antennas each station comes as strong as MOCK_TIME_B says of the second
- * against the first, and MOCK_TIME_A of the first.
+ * against the first, and MOCK_TIME_A of the first. A band that holds a
+ * frequency of the NCDXF beacons has ten of them in their slots
+ * (ncdxf_synth.c), stronger and weaker with the hours.
  *
  * Copyright (C) 2026 Dan Pech OK1HRA.
  * Part of IonoSpotter. GPL-3.0-or-later.
@@ -31,6 +33,8 @@
 
 #include "timesig.h"
 #include "timesig_synth.h"
+#include "ncdxf.h"
+#include "ncdxf_synth.h"
 #include "voacap.h"
 
 #define MOCK_CALL      "OK1MCK"
@@ -172,6 +176,26 @@ static const struct { char ch; const char *m; } MORSE[] = {
   { '7', "--..." }, { '8', "---.." }, { '9', "----." },
 };
 
+/* The NCDXF beacons of a band that holds their frequency: who is heard, how
+ * strong, comes and goes with the hour — one path for all bands, weaker the
+ * higher. */
+static const struct { const char *call; double db, ppm; } MOCK_BEACON[] = {
+  { "4X6TU", 12, -1.4 }, { "OH2B", 2, -0.6 }, { "CS3B", 0, 0.9 }, { "RR9O", 4, 2.1 }, { "ZS6DN", -6, -2.6 },
+  { "4S7B", -5, -1.3 }, { "JA2IGY", -9, -1.0 }, { "W6WX", -12, 0.4 }, { "LU4AA", -13, -1.2 }, { "ZL6B", -14, -1.0 },
+};
+
+static void beacons_set(SkimNcdxfSynth *w, const SkimHdConfig *c, guint k, double rate, gint64 utc) {
+  double lat = 50, lon = 15;
+  if (!skim_hd_voacap_locator(c->locator, &lat, &lon)) { lat = 50; lon = 15; }
+  for (guint i = 0; i < G_N_ELEMENTS(MOCK_BEACON); i++) {
+    const int b = skim_ncdxf_find(MOCK_BEACON[i].call);
+    const double db = MOCK_BEACON[i].db - 3 * k + 8 * sin(2 * G_PI * ((double)(utc % 86400) / 21600 + 0.13 * i));
+    const double amp = db > -22 ? skim_ncdxf_synth_amp(db, MOCK_NOISE, rate) : 0;
+    w[b] = (SkimNcdxfSynth){ .amp = { amp, MOCK_B_GAIN * amp }, .phase = MOCK_B_DEG * G_PI / 180, .ppm = MOCK_BEACON[i].ppm,
+                             .late = skim_ncdxf_km(lat, lon, SKIM_NCDXF_BEACON[b].lat, SKIM_NCDXF_BEACON[b].lon) * 1.04 / 299792 };
+  }
+}
+
 static void key(GArray *env, double secs, double rate, float on) {
   const guint n = (guint)(secs * rate + 0.5);
   for (guint i = 0; i < n; i++) { g_array_append_val(env, on); }
@@ -296,6 +320,14 @@ static gpointer run(gpointer data) {
   const double dphi = 2.0 * G_PI * MOCK_OFFSET_HZ / rate;
   guint pos = 0, fpos = 0;
   MockTime *ts[SKIM_HD_MAX_BANDS] = { NULL };
+  int bk[SKIM_HD_MAX_BANDS];                     /* the beacons' frequency a band holds, −1: none */
+  SkimNcdxfSynth (*bw)[SKIM_NCDXF_N] = g_malloc0_n(SKIM_HD_MAX_BANDS, sizeof *bw);
+  const gint64 wall0 = g_get_real_time() - (gint64)(1e6 * MOCK_BLOCK / rate);
+  gint64 bset = 0;
+  for (guint b = 0; b < c->nb; b++) {
+    bk[b] = -1;
+    for (guint k = 0; k < SKIM_NCDXF_BANDS && !c->band[b].time; k++) { if (skim_ncdxf_covers(c->band[b].centre_hz, rate, k)) { bk[b] = (int)k; } }
+  }
   const gint64 t0 = g_get_monotonic_time();
   for (guint b = 0; b < c->nb; b++) {
     if (c->band[b].time) { ts[b] = time_new(c, &c->band[b], c->band[b].rate, g_get_real_time() - (gint64)(1e6 * MOCK_BLOCK / rate)); }   /* a block goes out as its first sample is due: its own time is over */
@@ -303,6 +335,11 @@ static gpointer run(gpointer data) {
   guint64 sent = 0;
   while (!g_atomic_int_get(&m->stop)) {
     const guint on = (guint)g_atomic_int_get(&m->on);     /* [rotation]: the bands received now */
+    const gint64 at_us = wall0 + (gint64)((double)sent / rate * G_USEC_PER_SEC), utc = at_us / G_USEC_PER_SEC;
+    if (utc / SKIM_NCDXF_SLOT_S != bset) {       /* who is heard, by the slot */
+      bset = utc / SKIM_NCDXF_SLOT_S;
+      for (guint b = 0; b < c->nb; b++) { if (bk[b] >= 0) { beacons_set(bw[b], c, (guint)bk[b], rate, utc); } }
+    }
     for (guint b = 0; b < c->nb; b++) {
       if (ts[b]) {                               /* the time signals' band: as many blocks as its rate asks */
         const gboolean ab = c->band[b].phased && m->base.iq2_cb;
@@ -347,8 +384,10 @@ static gpointer run(gpointer data) {
           iq_b[2 * i] = gbr * re - gbi * im + (float)(MOCK_NOISE * gauss(rng_b));
           iq_b[2 * i + 1] = gbr * im + gbi * re + (float)(MOCK_NOISE * gauss(rng_b));
         }
+        if (bk[b] >= 0) { skim_ncdxf_synth_add(bw[b], (guint)bk[b], c->band[b].centre_hz, rate, utc, 1e-6 * (double)(at_us - utc * G_USEC_PER_SEC), iq, iq_b, MOCK_BLOCK); }
         m->base.iq2_cb(b, iq, iq_b, MOCK_BLOCK, rate, c->band[b].centre_hz, m->base.iq_user);
       } else {
+        if (bk[b] >= 0) { skim_ncdxf_synth_add(bw[b], (guint)bk[b], c->band[b].centre_hz, rate, utc, 1e-6 * (double)(at_us - utc * G_USEC_PER_SEC), iq, NULL, MOCK_BLOCK); }
         m->base.iq_cb(b, iq, MOCK_BLOCK, rate, c->band[b].centre_hz, m->base.iq_user);
       }
     }
@@ -365,6 +404,7 @@ static gpointer run(gpointer data) {
   g_free(iq_b);
   g_rand_free(rng);
   g_rand_free(rng_b);
+  g_free(bw);
   for (guint b = 0; b < c->nb; b++) { time_free(ts[b]); }
   return NULL;
 }

@@ -166,7 +166,7 @@ head -c 15139839 /dev/zero > "$T/bad/$C/model.onnx"
 # DeepCW fetch the bad mirror; no model where the engine looks
 export XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state
 export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_DEEPCW_URL=file://$T/bad
-export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
+export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/ SKIM_NCDXF_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
 export SKIM_DISCOVERY_PORT=$((GP + 5))   # never the LAN's instances
 NORADIO=127.0.0.1:9                      # never the LAN's Red Pitaya, whatever config a run ends up with
 export SKIM_HPSDR_DISCOVER=$NORADIO
@@ -695,7 +695,7 @@ check "db: [db] candidates — counted in status.json, the table there" $?
 
 # settings_from that does not hold this machine: read-only
 H2=$((HTTP + 1))
-printf '[radio]\ntype=mock\nrate=48000\n[bands]\nLF=138000 time,rate=192\n20m=14045500\n[feed]\nport=0\n[status]\nconsole_s=1\nhttp_port=%s\n[web]\nsettings_from=10.0.0.0/8\n[ntp]\nenabled=true\nport=%s\n' "$H2" $((GP + 11)) > "$T/ro.ini"
+printf '[radio]\ntype=mock\nrate=48000\n[bands]\nLF=138000 time,rate=192\n20m=14045500\n17m=18100000\n[feed]\nport=0\n[status]\nconsole_s=1\nhttp_port=%s\n[web]\nsettings_from=10.0.0.0/8\n[ntp]\nenabled=true\nport=%s\n' "$H2" $((GP + 11)) > "$T/ro.ini"
 # … and as the systemd unit runs it (INVOCATION_ID): no console table
 INVOCATION_ID=gate "$HL" --config "$T/ro.ini" > "$T/ro.log" 2>&1 &
 P2=$!
@@ -730,7 +730,21 @@ d=json.load(sys.stdin); n=d['ntp']; print(n['up'], n['this_pc'], n['synced'], n[
 ti=$(curl -s "http://127.0.0.1:$H2/api/time?minute=1" | python3 -c "
 import json,sys
 d=json.load(sys.stdin); print(sorted(d), d['on'], isinstance(d['stations'], list))")
+# the NCDXF beacons (docs/NCDXF.md): 17 m holds 18110 kHz; a slot of ten seconds measured, for a stranger once signed in
+nx=$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 198.51.100.7' "http://127.0.0.1:$H2/api/ncdxf")
+nc=
+for _ in $(seq 50); do
+  nc=$(curl -s "http://127.0.0.1:$H2/api/ncdxf?t0=$(( $(date +%s) / 180 * 180 - 1620 ))&step=180&n=$(( 10 + SECONDS % 2 ))&call=oh2b" | python3 -c "
+import json,sys
+d=json.load(sys.stdin); print(d['on'], [b['band'] for b in d['bands']], d['band'], len(d['beacons']), d['one']['call'], list(d['one']['bands']), any(c in 'h-' for b in d['beacons'] for c in b['st']), d['off_at'] == '')")
+  [[ $nc == *"True True" ]] && break; sleep 0.5
+done
+ns=$(curl -s "http://127.0.0.1:$H2/status.json" | python3 -c "
+import json,sys
+d=json.load(sys.stdin)['ncdxf']; print(d['on'], [b['khz'] for b in d['bands']])")
 kill -TERM $P2; wait $P2 2>/dev/null
+[[ $nc == "True ['17m'] 17m 18 OH2B ['17m'] True True" && $nx == 401 && $ns == "True [18110]" ]]
+check "the NCDXF beacons: on the band that holds their frequency, a slot measured, a stranger signs in first ($nc; $nx; $ns)" $?
 [[ $ti == "['on', 'stations'] True True" ]]; check "… the minute's symbols for its tape ($ti)" $?
 [[ $to == $'pcsk225 frame True True\nNone' && $tn == "48 228 0 INIT" && $tm == "True True False 1 False place" ]]
 check "… the palette's view of a station, the NTP server answers that it has no time yet ($to; $tn; $tm)" $?
@@ -740,7 +754,7 @@ check "settings: an address outside settings_from may not change them (403)" $?
 [[ $page != *tab-settings* && $page != *'data-pane="log"'* && $page != *'id="log"'* && $page == *tab-waterfall* ]]
 check "… its page has no Settings and no Log, not even hidden" $?
 [[ $pub == True ]]; check "… its status.json without the radio's address and the switches" $?
-[[ $ts == "True LF 6 [True, False]" && $ta == "True 7 7 192000 False True" && $tx == 401 ]]
+[[ $ts == "True LF 6 [True, False, False]" && $ta == "True 7 7 192000 False True" && $tx == 401 ]]
 check "the time signals: a band of six stations at its own rate, /api/time, a stranger signs in first ($ts; $ta; $tx)" $?
 [[ $sup == systemd ]] && grep -q "service: running under systemd .*console table off" "$T/ro.log" &&
   ! grep -q "band  mode  centre kHz" "$T/ro.log"

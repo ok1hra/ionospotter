@@ -344,6 +344,12 @@ table.grid { border-collapse: collapse; width: 100%; background: var(--layer-1);
 .legend i.line { width: 14px; height: 0; border-top: 2px solid var(--text); opacity: .75; }
 .legend i.line.dash { border-top-style: dashed; }
 .legend i.line.dash { border-top: 2px dashed var(--bad); opacity: 1; }
+/* NCDXF beacons (ncdxf.js): the ramp as charts.js draws it, from a quarter up */
+.legend i.ncdxf-ramp { background: linear-gradient(90deg, var(--seq-lo) -33%, var(--seq-hi)); }
+.legend i.ncdxf-low { height: 4px; background: var(--seq-hi); }
+.legend i.line.ncdxf-none { border-top: 1px solid var(--axis); opacity: 1; }
+.ncdxf-one { margin-top: var(--space-5); }
+.ncdxf-one label { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); font-size: var(--type-label-size); color: var(--text-2); }
 .timebar { display: flex; align-items: center; gap: var(--space-4); margin-top: var(--space-3); flex-wrap: wrap; }
 .timebar .t-track { flex: 1 1 320px; display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
 .timebar input[type=range] { display: none; }        /* the frame in the history is the control */

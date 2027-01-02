@@ -30,7 +30,7 @@ card=$T/root/media/mmcblk0p1/apps/ionospotter_rp/ionospotter-rp
 export SKIM_RP_AGENT=$AG SKIM_RP_UPD_WAIT_S=4
 HTTP=$(gate_ports 3) || exit 1
 export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_HPSDR_DISCOVER=127.0.0.4:$SKIM_RP_P1_PORT
-export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/
+export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/ SKIM_NCDXF_URL=http://127.0.0.1:9/
 export SKIM_DISCOVERY_PORT=$((HTTP + 1))
 ini() {  # auto_update
   cat > "$T/headless.ini" <<INI
