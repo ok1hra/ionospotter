@@ -63,6 +63,8 @@ const Tour = (() => {
         x: 'The whole history kept, the green frame is the window the charts show: drag it, or click where it should be.' },
       { sel: '#chart-active', t: 'Active decoders',
         x: 'How busy each band was: a band under its name (the highest on top), a strip a mode named on the left in its colour, brighter = busier. Red: the band was paused by the thermal guard.' },
+      { sel: '#card-ncdxf', t: 'NCDXF beacons',
+        x: 'Eighteen beacons around the world, always with the same 100 W: a row each, the nearest on top, brighter = stronger here. A thin line: listened, not heard. A click on one opens its lines on every band.' },
       { sel: '#card-cpu', t: 'CPU and temperature',
         x: 'The CPU IonoSpotter takes (and what its decoders take of it) and the hottest CPU sensor — with the thermal guard\'s limit when it is on. With workers, each one is a line beside this PC\'s, every line named at the right where it ends.' },
       { sel: '#card-workers', t: 'Workers',
