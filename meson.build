@@ -929,6 +929,25 @@ test('timesig-band', ionospotter_timesig_test, args : ['band'], timeout : 180)
 test('timesig-ab', ionospotter_timesig_test, args : ['ab'], timeout : 180)
 test('timesig-na', ionospotter_timesig_test, args : ['na'], timeout : 120)
 
+# The NCDXF beacons: the detector against made ones (every beacon, weak, wide,
+# on two antennas with a noise both have), what must not pass for one, the
+# module over its file and back
+ncdxf_sources = ['src/headless/ncdxf.c', 'src/headless/ncdxf_det.c']
+ionospotter_ncdxf_test = executable('ionospotter-ncdxf-test',
+  ['src/ncdxf_test.c', 'src/headless/ncdxf_synth.c', 'src/headless/scp_update.c'] + ncdxf_sources,
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps + [curl_dep],
+  link_with : engine_lib,
+)
+test('ncdxf', ionospotter_ncdxf_test, args : ['detector'], timeout : 120)
+test('ncdxf-module', ionospotter_ncdxf_test, args : ['module'], timeout : 180)
+# … a band's recording through it
+executable('ionospotter-ncdxf-replay', ['src/ncdxf_replay_main.c', 'src/headless/scp_update.c'] + ncdxf_sources,
+  include_directories : [include_directories('src'), engine_inc],
+  dependencies : engine_deps + [curl_dep],
+  link_with : engine_lib,
+)
+
 # [ntp]: the averaged clock as an NTP server — the packet, the loopback, what
 # is not answered
 test('ntp', executable('ionospotter-ntpd-test',
