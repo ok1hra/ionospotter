@@ -530,6 +530,60 @@ const Charts = (() => {
     return max;
   }
 
+  // ---- the NCDXF beacons: a row each (ncdxf.js) ---------------------------------------
+  // rows: [{ name, right, dim, st: a letter a bucket (h heard, - listened in vain,
+  // . not measured), v: [dB|null], part: [0–1|null] }]. Heard: a bar in the ramp's
+  // colour, as high as the share of its turns it was heard in; listened in vain: a
+  // thin line; not measured: nothing. opts: lo, hi (the ramp's ends, dB), sel (the
+  // row marked), pick(name), tip(row, i) → rows of the tip, head (over the right column).
+  function beacons(box, x, rows, opts) {
+    const rowH = 16, top = 16, barH = 12;
+    const { svg, W, H } = frame(box, top + rows.length * rowH + 24);
+    const l = ML, pw = W - ML - MR, n = x.t.length, cw = pw / n, gap = cw > 4 ? 1 : 0;
+    const plotB = top + rows.length * rowH;
+    const lo = css('--seq-lo'), hi = css('--seq-hi'), color = (v) => mix(lo, hi, 0.25 + 0.75 * Math.min(1, Math.max(0, (v - opts.lo) / (opts.hi - opts.lo))));
+    if (opts.head) el('text', { x: W - MR + 6, y: 11, 'font-size': 10, fill: css('--tick') }, svg).textContent = opts.head;
+    rows.forEach((r, j) => {
+      const y = top + j * rowH, mid = y + rowH / 2, on = r.name === opts.sel;
+      if (on) el('rect', { x: 0, y, width: W, height: rowH, fill: css('--layer-2') }, svg);
+      const t = el('text', { x: l - 6, y: mid + 4, 'text-anchor': 'end', 'font-size': 11, 'font-weight': on ? 600 : 400, fill: r.dim ? css('--tick') : css('--text') }, svg);
+      t.textContent = r.name;
+      el('text', { x: W - MR + 6, y: mid + 4, 'font-size': 11, fill: css('--tick') }, svg).textContent = r.right;
+      let d = '', from = -1;
+      for (let i = 0; i <= n; i++) {
+        const c = r.st[i];
+        if (c === '-' && from < 0) from = i;
+        if (c !== '-' && from >= 0) { d += `M${(l + from * cw).toFixed(1)},${mid}H${(l + i * cw - gap).toFixed(1)}`; from = -1; }
+      }
+      if (d) el('path', { d, stroke: css('--axis'), 'stroke-width': 1, fill: 'none', 'shape-rendering': 'crispEdges' }, svg);
+      for (let i = 0; i < n; i++) {
+        if (r.v[i] == null) continue;
+        const h = Math.max(4, Math.round(barH * (r.part[i] ?? 1)));
+        el('rect', { x: (l + i * cw).toFixed(2), y: y + (rowH - h) / 2, width: Math.max(0.8, cw - gap).toFixed(2), height: h, fill: color(r.v[i]) }, svg);
+      }
+    });
+    xAxis(svg, x, l, pw, plotB, H);
+    night(svg, l, top, pw, plotB - top, x, 0.6);
+    crossLine(box, svg, top, plotB, (i) => Math.round(l + (i + 0.5) * cw) + 0.5);
+    const tt = tip(box), mark = el('rect', { x: 0, width: W, height: rowH, fill: 'none', stroke: css('--axis'), 'pointer-events': 'none', visibility: 'hidden' }, svg);
+    const at = (e) => {
+      const q = svg.getBoundingClientRect(), mx = ((e.clientX - q.left) * W) / q.width, my = ((e.clientY - q.top) * H) / q.height;
+      return { j: Math.floor((my - top) / rowH), i: mx < l || mx > l + pw ? -1 : Math.min(n - 1, Math.floor((mx - l) / cw)), my };
+    };
+    const hit = el('rect', { x: 0, y: top, width: W, height: plotB - top, fill: 'transparent', style: 'cursor:pointer' }, svg);
+    hit.addEventListener('pointermove', (e) => {
+      const { j, i } = at(e), r = rows[j];
+      if (!r) return;
+      mark.setAttribute('y', top + j * rowH);
+      mark.setAttribute('visibility', 'visible');
+      if (i < 0) { tt.hide(); syncOff(); return; }
+      syncAt(i);
+      tt.show(l + (i + 0.5) * cw, top + j * rowH, `${r.name} · ${x.label(i)}`, opts.tip(r, i));
+    });
+    hit.addEventListener('pointerleave', () => { tt.hide(); mark.setAttribute('visibility', 'hidden'); syncOff(); });
+    hit.addEventListener('click', (e) => { const r = rows[at(e).j]; if (r) opts.pick(r.name); });
+  }
+
   // ---- stacked areas under a total line, crosshair tooltip --------------------------
   // layers: [{ name, values, color }] stacked from zero (a bucket where any layer is
   // null draws no area); total: the line on top. right: { name, values, color, fmtV }
@@ -900,6 +954,6 @@ const Charts = (() => {
     hit.addEventListener('pointerleave', () => { tt.hide(); syncOff(); });
   }
 
-  return { mirror, heat, area, columns, line, lines, seriesColor, timeTicks, tickLabel,
+  return { mirror, heat, beacons, area, columns, line, lines, seriesColor, timeTicks, tickLabel,
            setNight(on) { nightOn = !!on; } };
 })();

@@ -20,6 +20,7 @@
 <script src="spotcalls.js" defer></script>
 <script src="aprs.js" defer></script>
 <script src="rotation.js" defer></script>
+<script src="ncdxf.js" defer></script>
 <script src="rtty/rtty-codec.js" defer></script>
 <script src="rtty/rtty-afc.js" defer></script>
 <script src="rtty/spectrum.js" defer></script>
@@ -314,6 +315,24 @@
       <p class="sub mut">all bands together, a line a mode, on a logarithmic scale — the numbers under the cursor</p>
       <div class="legend" id="legend-active-sum"></div>
       <div class="chart" id="chart-active-sum"></div>
+    </div>
+    <!-- the NCDXF beacons (ncdxf.js, /api/ncdxf; ncdxf.c): while a band holds one of their frequencies -->
+    <div class="chart-card" id="card-ncdxf" hidden>
+      <div class="chart-h"><h2>NCDXF beacons <span class="mut">how strong the world's beacons are here</span></h2>
+        <span class="chart-tools"><span class="seg" id="ncdxf-band" role="group" aria-label="the beacons' band"></span></span></div>
+      <p class="sub mut" id="ncdxf-sub"></p>
+      <div class="legend" id="legend-ncdxf"></div>
+      <div class="chart" id="chart-ncdxf"></div>
+      <div class="ncdxf-one">
+        <div class="chart-h"><label>one beacon on every band <select id="ncdxf-call"></select></label>
+          <span class="chart-tools"><span class="seg" id="ncdxf-view" role="group" aria-label="what the lines show" hidden>
+            <button type="button" data-v="snr" title="over the noise in 2500 Hz">SNR</button><button type="button" data-v="lvl" title="the signal alone, without the noise">level</button></span></span></div>
+        <div id="ncdxf-lines" hidden>
+          <p class="sub mut" id="ncdxf-one-sub"></p>
+          <div class="legend" id="legend-ncdxf-one"></div>
+          <div class="chart" id="chart-ncdxf-one"></div>
+        </div>
+      </div>
     </div>
     <div class="chart-card" id="card-cpu"><h2 id="cpu-h">CPU and its temperature</h2>
       <p class="sub mut" id="cpu-sub">CPU in % of one core: this PC's, what the CW and RTTY decoders and its helper programs take of it, stacked; below, the hottest CPU sensor in the hottest minute of each bucket</p>
@@ -1027,7 +1046,7 @@
               its settings, kept in each browser.</small>
           </fieldset>
         </div>
-        <h3 class="set-h">FT8 · FT4 · JS8 · WSPR · OHF</h3>
+        <h3 class="set-h">FT8 · FT4 · JS8 · WSPR · OHF · NCDXF beacons</h3>
         <!-- the file's keys of before: the page keeps them in step with the matrix (formBody) -->
         <input type="hidden" name="ft8.enabled"><input type="hidden" name="ft8.ft8"><input type="hidden" name="ft8.ft4">
         <input type="hidden" name="ft8.bands"><input type="hidden" name="ft8.call"><input type="hidden" name="ft8.locator">
@@ -1124,6 +1143,15 @@
               on the telnet feed as "OHF 12 dB CQ" (DE for a station sending to another), never on the RBN's port; to
               PSK Reporter as upstream reports it (OHF2800, a narrow burst OHF500; Spots out → Where the spots go). What was sent — texts, the files of a link — only the manager reads, here and in the OHF
               palette over the waterfall. Not on a worker (its hub decodes OHF).</small>
+          </fieldset>
+          <fieldset>
+            <legend>NCDXF beacons</legend>
+            <div class="dig-now" id="ncdxf-note"></div>
+            <label class="check"><input type="checkbox" name="ncdxf.enabled" data-default="true"> measure the beacons</label>
+            <small class="note-s">How strong eighteen beacons around the world arrive here: Statistics → NCDXF beacons. The
+              beacons of NCDXF and the IARU take turns on 14100, 18110, 21150, 24930 and 28200 kHz, ten seconds each every three
+              minutes, and a band that holds one of these frequencies is measured there by itself. Nothing is spotted or sent.
+              Costs about 1 % of a CPU core a band. Once a day NCDXF's list of the beacons off the air is fetched from ncdxf.org.</small>
           </fieldset>
         </div>
       </div>

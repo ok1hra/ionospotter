@@ -157,6 +157,24 @@ const timePal = (key) => async (p) => {
   await p.until("document.querySelector('.time-pal') && !document.querySelector('.time-pal').hidden", 8000);
   await pause(2500);
 };
+// the NCDXF beacons' history, invented: four bands, each beacon up and down with the day, a pause, five off the air
+const BEACONS = `{
+  const B = [['4U1UN', 'New York, United Nations', 'NA', 6500, 1], ['VE8AT', 'Inuvik, Canada', 'NA', 6500, 1], ['W6WX', 'Mt. Umunhum, California', 'NA', 9300, 0, -14], ['KH6RS', 'Maui, Hawaii', 'OC', 12000, 0, -19], ['ZL6B', 'Masterton, New Zealand', 'OC', 18300, 0, -12], ['VK6RBP', 'Rolystone, Australia', 'OC', 13600, 0, -15], ['JA2IGY', 'Mt. Asama, Japan', 'AS', 9100, 0, -10], ['RR9O', 'Novosibirsk, Russia', 'AS', 4500, 0, 2], ['VR2B', 'Hong Kong', 'AS', 8900, 1], ['4S7B', 'Colombo, Sri Lanka', 'AS', 7800, 0, -6], ['ZS6DN', 'Pretoria, South Africa', 'AF', 8700, 0, -11], ['5Z4B', 'Kimathi, Kenya', 'AF', 6200, 1], ['4X6TU', 'Tel Aviv, Israel', 'AS', 2700, 0, 10], ['OH2B', 'Lohja, Finland', 'EU', 1300, 0, -4], ['CS3B', 'Madeira, Portugal', 'AF', 3200, 0, 0], ['LU4AA', 'Buenos Aires, Argentina', 'SA', 11800, 0, -13], ['OA4B', 'Lima, Peru', 'SA', 11000, 0, -17], ['YV5B', 'Caracas, Venezuela', 'SA', 8400, 1]];
+  const bands = [['20m', 14100, 9], ['17m', 18110, 7], ['15m', 21150, 4], ['10m', 28200, 0]].map(([band, khz, heard]) => ({ band, khz, on: band, heard, measured: 18 }));
+  const ser = (b, k, q, lvl) => { const o = { st: '', snr: [], dash: '', heard: [], n: [], ...(lvl ? { lvl: [] } : {}) }, per = Math.max(1, Math.round(q.step / 180));
+    for (let i = 0; i < q.n; i++) { const t = q.t0 + i * q.step, h = (t % 86400) / 3600, z = 2 * Math.sin(t / 2900 + b[3]) + 3 * ((Math.sin(127.1 * i + 31 * k + b[3]) * 43758.5) % 1);
+      const s = b[4] ? -99 : b[5] - 4 * k + 11 * Math.cos(((h - 12 + b[3] / 2500) * Math.PI) / 9) - 4 + z, hd = Math.max(0, Math.min(per, Math.round(per * (s + 24) / 8))), no = i > q.n * 0.42 && i < q.n * 0.47;
+      o.n.push(no ? 0 : per); o.heard.push(no ? 0 : hd); o.st += no ? '.' : hd ? 'h' : '-'; o.snr.push(no || !hd ? null : +s.toFixed(1)); o.dash += no || !hd ? 0 : s > 8 ? 4 : s > 0 ? 3 : s > -10 ? 2 : 1; if (lvl) o.lvl.push(no || !hd ? null : Math.round(s - 103)); }
+    return o; };
+  const real = getJSON;
+  getJSON = async (u, ...a) => {
+    if (!u.startsWith('api/ncdxf')) { const d = await real(u, ...a); if (u === 'status.json') Object.assign(d, { ncdxf: { on: true, bands }, fs_dbm: 4 }); return d; }
+    const p = new URLSearchParams(u.split('?')[1]), q = { t0: +p.get('t0'), step: +p.get('step'), n: +p.get('n') }, k = bands.findIndex((b) => b.band === p.get('band')), c = B.find((b) => b[0] === p.get('call'));
+    return { on: true, bands, band: bands[k].band, off_at: '2026-12-16', t0: q.t0, step_s: q.step, n: q.n,
+      beacons: B.map((b, i) => ({ call: b[0], place: b[1], cont: b[2], at: ((i + k) % 18) * 10, off: !!b[4], km: b[3], ...ser(b, k, q) })),
+      ...(c ? { one: { call: c[0], bands: Object.fromEntries(bands.map((b, i) => [b.band, ser(c, i, q, true)])) } } : {}) };
+  };
+}`;
 export const VIEWS = {
   desktop: { w: 1440, h: 900 },
   wide: { w: 1920, h: 1080 },
@@ -180,6 +198,13 @@ export const SCENES = {
     run: async (p) => { await p.until("document.querySelectorAll('#dxc tbody tr').length > 50"); await p.eval("{ const c = document.querySelector('#skmap canvas'), r = c.getBoundingClientRect(), t = document.querySelector('#skmap .map-read'); find: for (let y = 4; y < r.height; y += 6) for (let x = 4; x < r.width; x += 8) { c.dispatchEvent(new MouseEvent('mousemove', { clientX: r.left + x, clientY: r.top + y })); if (/room for/.test(t.textContent)) break find; } }"); } },
   visitor: { views: MAIN, viewer: 'lan', store: { skwhat: null, skhints: null }, ready: "document.querySelectorAll('#ladder tr').length > 4", wait: 1500 },
   stats: { views: MAIN, full: true, run: tab('stats'), ready: "document.querySelector('#chart-spots svg')", wait: 1500 },
+  // Statistics → NCDXF beacons: a day of a band, one beacon's lines under it
+  'stats-beacons': { views: MAIN, store: { skncdxf: '{"band":"20m","call":"4X6TU","view":"snr"}' }, ready: "document.querySelector('#chart-ncdxf svg') && document.querySelector('#chart-ncdxf-one svg')", wait: 500,
+    run: async (p) => { await p.eval(BEACONS); await pause(2500); await tab('stats')(p); await p.until("document.querySelector('#chart-ncdxf-one svg')", 15000); await p.eval("document.querySelector('#card-ncdxf').scrollIntoView()"); } },
+  // … a week of it: a bucket holds many of its turns; the tip over one
+  'stats-beacons-week': { views: MAIN, store: { skncdxf: '{"band":"17m","call":"","view":"snr"}' }, ready: "document.querySelector('#chart-ncdxf svg') && document.querySelector('#chart-ncdxf .tip') && !document.querySelector('#chart-ncdxf').classList.contains('loading')", wait: 500,
+    run: async (p) => { await p.eval(BEACONS); await pause(2500); await tab('stats')(p); await p.until("document.querySelector('#chart-ncdxf svg')", 15000); await p.eval("document.querySelector('#range [data-h=\"168\"]').click()"); await pause(2500);
+      await p.eval("{ document.querySelector('#card-ncdxf').scrollIntoView(); const s = document.querySelector('#chart-ncdxf svg'), r = s.getBoundingClientRect(), h = s.querySelector('rect[fill=transparent]'); h.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + r.width * 0.3, clientY: r.top + 16 + 16 * 8.5 })); }"); } },
   // Statistics → Red Pitaya, the board's tiles: its reader fell behind once
   'stats-board': { views: MAIN, ready: "document.querySelectorAll('#rp-tiles .tile').length > 5", wait: 300,
     run: async (p) => {
@@ -300,6 +325,9 @@ export const SCENES = {
       await pause(500);
       await p.eval("document.querySelector('#rot-card').scrollIntoView()");
     } },
+  // … its tile of the NCDXF beacons, beside OHF's long one
+  'set-beacons': { views: MAIN, ready: "/^(Measured|Not)/.test(document.querySelector('#ncdxf-note').textContent)", wait: 300,
+    run: async (p) => { await p.eval(BEACONS); await settings('decoders')(p); await pause(2500); await p.eval("wsprShow(); document.querySelector('#ncdxf-note').closest('fieldset').scrollIntoView({ block: 'center' })"); } },
   'set-decoders': { views: MAIN, full: true, run: settings('decoders') },
   // station.sh runs the test signal, which goes nowhere (synthetic_mute): the form as a Red Pitaya's here, the test signal's beside it
   'set-spots': { views: MAIN, full: true, run: async (p) => { await settings('spots')(p); await p.eval("document.querySelector('[name=\"radio.type\"]').value = 'hpsdr-p1'; drawRoutes(); inlineWarn()"); await pause(300); } },
