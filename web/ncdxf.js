@@ -104,7 +104,7 @@ const Ncdxf = (() => {
       return `<span><i style="background:${r.color}"></i>${esc1(r.name)} <span class="mut">${v.length ? `best ${f(Math.max(...v))}${w > 1 ? `, heard down to ${WATTS[w]}` : ''}` : /h|-/.test(r.b.st) ? 'not heard' : 'not measured'}</span></span>`;
     }).join('');
     const [a, ...more] = rows;
-    Charts.line($('#chart-ncdxf-one'), x, a.values, { name: a.name, color: a.color, more, height: 150, minSpan: 30, ends: { name: a.name }, fmtV: f, fmtEnd: f, fmtTick: f });
+    Charts.line($('#chart-ncdxf-one'), x, a.values, { name: a.name, color: a.color, more, height: 150, minSpan: 30, ends: { name: a.name }, fmtV: f, fmtEnd: lvl ? (v) => f(v).replace(/ dB.*/, '') : f, fmtTick: f });
   }
 
   function choose(call) {
