@@ -11,8 +11,8 @@ WWVB in MSF's place: "Two on 60 kHz"); each is decoded, its second is timed, and
 | Decoder | `src/headless/timesig_dec.c`/`.h`: one signal from its baseband at 2 kHz; pure (samples in, marks and codes out), no thread, no clock |
 | Product | `src/headless/timesig.c`/`.h`: the front ends, the board's clock, the comparison, the day files, the JSON |
 | Test signal | `src/headless/timesig_synth.c`: the signals as sent — for the gate and `[radio] type=mock`; the decoder never uses it |
-| Page | `web/timesig.js`, `#tab-time`; the rail's button only while a band decodes them. `web/time-palette.js`: the waterfall's palette TIME |
-| Endpoint | `GET /api/time?hours=&ref=`, `?scope=<station>&since=<n>` (the palette); status.json `timesig`, a band's `time_only` |
+| Page | `web/timesig.js`, `#tab-time`, its three pictures `web/time-dial.js`; the rail's button only while a band decodes them. `web/time-palette.js`: the waterfall's palette TIME |
+| Endpoint | `GET /api/time?hours=&ref=`, `?minute=1` (the tape), `?scope=<station>&since=<n>` (the palette); status.json `timesig`, a band's `time_only` |
 | The clock's use | `[ntp]`: docs/NTP.md |
 | Gates | `timesig` (each decoder), `timesig-band` (all of them at 192 kHz through the module), `timesig-ab` (a band on both antennas), `timesig-na` (a station in North America), `config` |
 | By hand | `ionospotter-timesig-replay` (a recording), `ionospotter-timesig-test sweep [station]` (the method's own error) |
@@ -272,6 +272,17 @@ second the clock is off for 5 minutes, then starts anew.
 **How sure.** σ on the page = the scatter, what the signals' lateness is known
 to, and the receive path's own error, which is most of it (±200 µs).
 
+**Each station against it.** `/api/time` `avg.says`: of the newest minute, how
+much later than the averaged clock's each station's second begins, all that is
+known of it taken off (`off_us`), how sure that is (`sd_us`: its error, its
+signal's lateness, its way; not the receive path, which is common to all), and
+whether it counted (`in`). Not while the clock goes on without a station, and
+**never from outside**: beside the whole milliseconds a visitor has, worked
+out with the way from the map's own place, a number in µs worked out with the
+true way would say the difference of the two ways, so where the station
+stands. A rounder number would not help: watched for a day it crosses its
+step.
+
 ### What a signal comes late by
 
 A decoder times its template; a transmitter is not one. Measured on hra3 on
@@ -317,8 +328,13 @@ not built.
 
 ## The page
 
-- **The large clock** is the averaged one; before it runs the best station's
-  own as it is read, and the words beside it say which. Green = averaged from
+- **The large clock** is a studio clock (Dan, 2027-01-02, picked of six
+  drawn): the time in lamps, a lamp a second round it, twelve that always
+  burn, the colon out for the second half of each second. As large as the
+  column beside it is high, and never higher than the window. It is the averaged clock; before it runs the best
+  station's own as it is read, and the words beside it say which. The time
+  stands in `#time-clock` as a text too, for a reader of the screen, and its
+  class is the colour. Green = averaged from
   what is measured now, yellow = going on without a station, white = one
   station's time as read (Dan, 2027-01-01: a colour that stands out, and how
   exact it is). σ stands under it as a figure (`#time-sure`), from outside and
@@ -326,6 +342,27 @@ not built.
   nothing of the station's place, unlike a time. The browser puts it
   onto its own clock by the quickest of its last ten answers (half the way
   there and back).
+- **This minute** (`#time-tape`; `/api/time?minute=1` once a second while the
+  page is looked at, the palette's own pace): a row a transmitter, a bar a
+  second as wide as its symbol says, the newest white, pale grey the minute
+  before until this one is read; over them what the first row's code says
+  where (`TimePal.parts`: a part once it is whole and its check does not say
+  no). A symbol is there 3 to 4 s after it was sent, so the hand runs ahead of
+  the bars. PCSK225 has a bar of three seconds where a frame with the time
+  was read, a hairline where there was none (it sends other frames too).
+- **Where each station puts the second** (`#time-spread`): `avg.says` on ±1 ms,
+  a point and its ±σ a station, the averaged clock's own σ as the band, the
+  computer's clock as a square. The scale steps up (2, 5, 10 ms …) when the
+  band or a station that counts would not fit; one that does not count, or the
+  computer, is an arrow at the edge with its number. Hollow = left out of the
+  average. **Early is left**: a computer's clock that is ahead begins its
+  second early. At home and for the manager only ("Each station against it").
+- Both have the same rows, **the surest station first**; two within a quarter
+  of each other keep their places. Where that is not told (from outside,
+  before the average runs) the one whose code is written over the tape is
+  first, then the strongest. DCF77 is one row, by its amplitude or its
+  phase. A row is there while the station is read, or while the clock still
+  stands on it.
 - **In the top bar** on every tab, with the date, only while the averaged
   clock runs (status.json `lf_clock`; WEB.md "The top bar").
 - **Sorted by SNR**, as it is shown (whole dB, so two alike do not change

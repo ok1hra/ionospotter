@@ -223,6 +223,17 @@ static void sweep(const char *only) {
   }
 }
 
+/* a station's text in the minute's JSON (?minute=1); "" = none; static */
+static const char *word(const char *json, const char *key, const char *name) {
+  static char out[80];
+  char *k = g_strdup_printf("\"key\":\"%s\"", key), *f = g_strdup_printf("\"%s\":\"", name);
+  const char *a = strstr(json, k), *b = a ? strstr(a, f) : NULL;
+  g_snprintf(out, sizeof out, "%.*s", b ? (int)strcspn(b + strlen(f), "\"") : 0, b ? b + strlen(f) : "");
+  g_free(k);
+  g_free(f);
+  return out;
+}
+
 /* ---- the band: all of them at 192 kHz through the product's module ------------------------ */
 
 #define RATE   192000u
@@ -369,6 +380,24 @@ static void band(const char *dir) {
           "from outside: %s", k);
   }
   CHECK(fabs(field(co, "rbu", "pc_us") - 1000 * rint((1e6 * (WIRE + ON_PURPOSE)) / 1000)) < 1100, "from outside, RBU here");
+  /* the minute for the page's tape: every station's symbols up to its second (here
+   * the eighth of a minute), the last minute's whole; PCSK225 by its 3-s steps */
+  char *mi = skim_hd_timesig_minute_json(h);
+  for (int i = 0; i < SKIM_TS_N; i++) {
+    const char *k = SKIM_TS_STATION[i].key;
+    if (i == SKIM_TS_WWVB) { continue; }
+    const guint step = i == SKIM_TS_PCSK225 ? 3 : 1;
+    char *now = g_strdup(word(mi, k, "bits")), *was = g_strdup(word(mi, k, "was"));
+    const double sec = field(mi, k, "sec");
+    printf("band     %-8s its second %.0f: %s, the minute before %s\n", k, sec, now, was);
+    CHECK(sec >= 1 && sec <= 7 && strlen(was) == 60 / step && strlen(now) == (step == 3 ? 20 : sec + 1), "band: %s's minute", k);
+    /* the synthesizer sends the time in these four of the twenty, other frames or nothing in the rest */
+    CHECK(step == 1 || (!strcmp(was, "10100000000010000100") && (now[0] == '1' || now[0] == ' ') && now[4] == ' '), "band: %s's steps: %s", k, was);
+    g_free(now);
+    g_free(was);
+  }
+  CHECK(!strstr(mi, "\"wwvb\"") && !strstr(mi, "utc"), "band: the minute holds no time");
+  g_free(mi);
   g_free(sj);
   g_free(co);
   skim_hd_timesig_tick(h, end + 60 * G_USEC_PER_SEC);
@@ -544,6 +573,26 @@ static void band_ab(const char *dir) {
   const char *sgj = avj ? strstr(avj, "\"sigma_us\":") : NULL;
   const double sg = sgj ? g_ascii_strtod(sgj + 11, NULL) : 0;
   CHECK(pcj && fmod(g_ascii_strtod(pcj + 8, NULL), 1000) == 0 && strstr(avj, "\"path_us\":null"), "ab: averaged, from outside");
+  /* each station against the averaged clock: RBU late by what it was sent, and
+   * left out; from outside nothing of it, nor while the clock goes on alone */
+  const char *sayj = strstr(j, "\"says\":{");
+  static const SkimTsId SAYS[] = { SKIM_TS_RTZ, SKIM_TS_MSF, SKIM_TS_DCF77P, SKIM_TS_RBU };
+  for (guint i = 0; i < G_N_ELEMENTS(SAYS); i++) {
+    const char *k = SKIM_TS_STATION[SAYS[i]].key;
+    const gboolean late = SAYS[i] == SKIM_TS_RBU;
+    char *at = g_strdup_printf("\"%s\":{\"off_us\":", k);
+    const char *o = sayj ? strstr(sayj, at) : NULL, *s = o ? strstr(o, "\"sd_us\":") : NULL;
+    const double off = o ? g_ascii_strtod(o + strlen(at), NULL) : NAN, sd = s ? g_ascii_strtod(s + 8, NULL) : NAN;
+    g_free(at);
+    char *in = g_strdup_printf("\"sd_us\":%.0f,\"in\":%s}", sd, late ? "false" : "true");
+    printf("ab       %-8s puts the second %+.1f us after the averaged clock, sure to %.0f\n", k, off, sd);
+    CHECK(fabs(off - (late ? 1e6 * ON_PURPOSE : 0)) < 70 && sd >= 10 && sd < 130 && g_str_has_prefix(s, in), "ab: what %s says: %.1f, %.0f", k, off, sd);
+    g_free(in);
+  }
+  CHECK(!strstr(co, "\"says\""), "ab: what each station says, from outside");
+  char *ho = skim_hd_timesig_json(h, 0, NULL, FALSE, end + 1200 * (gint64)G_USEC_PER_SEC);
+  CHECK(strstr(ho, "\"state\":\"hold\"") && !strstr(ho, "\"says\""), "ab: what each station said 20 minutes ago");
+  g_free(ho);
   CHECK(sg >= 40 && sg <= 100 && fmod(sg, 10) == 0, "ab: how sure it is, from outside to 10 us: %.0f", sg);
   g_free(co);
   /* what the palette is given: seconds from their own marks */

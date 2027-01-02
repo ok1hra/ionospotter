@@ -135,6 +135,12 @@ typedef struct {
 guint      skim_ts_dec_frames(const SkimTsDec *d, gint64 since, SkimTsFrame *out, guint max);
 /* The whole minute before the one under way, as SkimTsStatus.bits ("" = not all). */
 void       skim_ts_dec_minute_was(const SkimTsDec *d, char out[61]);
+/* PCSK225 has no symbol a second but a frame every 3 s, its time in some of
+ * them: the minute by those steps, '1' = the time read from it, '0' = gone by
+ * without one, ' ' = not yet; was = the minute before. Returns the second of
+ * the minute it has come to, 60 = not known (both then empty). */
+#define SKIM_TS_STEPS 20
+guint      skim_ts_dec_steps(const SkimTsDec *d, char now[SKIM_TS_STEPS + 1], char was[SKIM_TS_STEPS + 1]);
 
 /* Unix time of a UTC date and back (the proleptic Gregorian calendar). */
 gint64 skim_ts_unix(int y, int mo, int d, int h, int mi, int s);

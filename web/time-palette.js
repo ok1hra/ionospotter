@@ -111,6 +111,17 @@ const TimePal = (() => {
   const bitOf = (key, c, s) => (!c || c === ' ' ? ' ' : key !== 'msf' || c === 'M' ? c : String(isB(s) ? Number(c) >> 1 : Number(c) & 1));
   const BIG = new Set(['min', 'hour', 'day', 'wday', 'mon', 'year', 'dut']);   // what the picture's own labels say
   const fieldAt = (key, s) => (CODE[key] || []).find(([a, b]) => s >= a && s <= b);
+  // the large parts of a minute's code so far (the tape on the page Time signals): where each lies, and what it says
+  // once it is read whole and the check after it, when that is there too, does not say no
+  function parts(key, minute) {
+    const code = CODE[key] || [], b = [...minute].map((c, s) => bitOf(key, c, s)), a = [...minute].map((c) => (c === 'M' || c === ' ' ? c : String(Number(c) & 1)));
+    const whole = ([from, to]) => b.length > to && b.slice(from, to + 1).every((c) => c !== ' ' && c !== '-');
+    return code.filter(([, , grp]) => BIG.has(grp)).map((p) => {
+      const [from, to, grp, name, , f] = p, chk = code.find(([x, , g]) => g === 'par' && x > to), v = whole(p) ? f(b, a) : '';
+      const no = Array.isArray(v) || (chk && whole(chk) && chk[5](b, a)[1] === 0);
+      return { from, to, grp, name, says: no ? '' : String(v) };
+    });
+  }
 
   // what each kind of signal looks like: the trace a 0 and a 1 should give (ms → its own unit), where a symbol is told apart
   const tri = (t) => (t <= 0 || t >= 100 ? 0 : t < 25 ? t / 25 : t < 75 ? 1 - (t - 25) / 25 : -1 + (t - 75) / 25);
@@ -600,6 +611,7 @@ const TimePal = (() => {
     isOpen: () => open,
     available: () => dials().length > 0,
     has: (key) => LIST.some((s) => s.key === key),
+    parts,
     dial: () => dial,
     sound, soundUi,
     close: () => setOpen(false),

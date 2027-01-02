@@ -21,12 +21,43 @@ const change = async (p) => {
   await pause(300);
 };
 
-// the long-wave time signals as they are once read — the mock's stations need three minutes for it —, one of them off the
-// air: over the page's own /api/time
+// the long-wave time signals as they are once read — the mock's stations need three minutes for it —: over the page's own
+// /api/time
+// … and the minute as it comes (?minute=1): DCF77's, ALS162's and MSF's codes worked out from this computer's clock as they
+// would be sent now, so the tape says the clock's own date; the others' symbols from a minute of the air
+const TIME_MINUTE = `(() => {
+  const UP = [1, 2, 4, 8, 10, 20, 40, 80], DN = [80, 40, 20, 10, 8, 4, 2, 1];
+  const bcd = (o, at, v, w) => w.forEach((x, i) => { o[at + i] = x >= 10 ? +!!(Math.floor(v / 10) & (x / 10)) : +!!((v % 10) & x); });
+  const par = (o, f, t) => o.slice(f, t + 1).reduce((p, x) => p ^ x, 0);
+  const code = (key, m) => {
+    const d = new Date(m + 6e4 + (key === 'msf' ? 0 : 36e5)), y = d.getUTCFullYear() % 100, mo = d.getUTCMonth() + 1, da = d.getUTCDate(), wd = d.getUTCDay() || 7, h = d.getUTCHours(), mi = d.getUTCMinutes();
+    const A = Array(60).fill(0), B = Array(60).fill(0);
+    if (key === 'msf') {
+      bcd(A, 17, y, DN); bcd(A, 25, mo, DN.slice(3)); bcd(A, 30, da, DN.slice(2)); [4, 2, 1].forEach((w, i) => { A[36 + i] = +!!(wd % 7 & w); }); bcd(A, 39, h, DN.slice(2)); bcd(A, 45, mi, DN.slice(1));
+      for (let i = 53; i < 59; i++) A[i] = 1;
+      B[9] = 1; [[17, 24], [25, 35], [36, 38], [39, 51]].forEach(([f, t], i) => { B[54 + i] = +!par(A, f, t); });
+      return 'M' + A.map((x, i) => x + 2 * B[i]).slice(1).join('');
+    }
+    A[18] = 1; A[20] = 1; bcd(A, 21, mi, UP.slice(0, 7)); A[28] = par(A, 21, 27); bcd(A, 29, h, UP.slice(0, 6)); A[35] = par(A, 29, 34);
+    bcd(A, 36, da, UP.slice(0, 6)); [1, 2, 4].forEach((w, i) => { A[42 + i] = +!!(wd & w); }); bcd(A, 45, mo, UP.slice(0, 5)); bcd(A, 50, y, UP); A[58] = par(A, 36, 57);
+    return A.slice(0, 59).join('') + '-';
+  };
+  const AIR = { rtz: '30000000020110000000021300010013300001101000001000010002222M', rbu: '30000000020110000000021300010013300001101000001000010002222M',
+    wwvb: 'M01010010M000001000M001100101M010000010M0000000000M110000000M'.slice(0, 60), pcsk225: '10100001000010000100' };
+  return (keys) => {
+    const t = Date.now() - 3400, sec = Math.floor(t / 1000) % 60, m = t - t % 6e4;
+    return { on: true, stations: keys.map((key) => {
+      const step = key === 'pcsk225' ? 3 : 1, k = key === 'dcf77p' ? 'dcf77' : key, now = AIR[k] || code(k, m), got = now.slice(0, Math.floor(sec / step) + (step === 1));
+      return { key, step, sec, bits: step === 1 ? got : got.padEnd(20), was: AIR[k] || code(k, m - 6e4) };
+    }) };
+  };
+})()`;
 const TIME_READ = `{
+  const MINUTE = ${TIME_MINUTE};
   const M = { rtz: [41.2, 12.1, 3.1, 24, '1300100010201000000000213000100130'], msf: [-18.4, 7.3, -0.4, 14, 'M00000000200000000010011010010110'], rbu: [71.9, 25.7, 12.6, 6, '300100010201000000000213000100130'],
-    dcf77: [94.8, 8.3, 0.2, 21, '0000000000000000001010010110101'], dcf77p: [0, 1.6, 0, 21, '1111111111000000001010010110101'], pcsk225: [5488.2, 67.3, -0.7, 24, ''] };
+    dcf77: [94.8, 8.3, 0.2, 21, '0000000000000000001010010110101'], dcf77p: [0, 1.6, 0, 21, '1111111111000000001010010110101'], als162: [-533, 41.3, 0.4, 20, '0000000000000000001010010110101'], pcsk225: [5488.2, 67.3, -0.7, 24, ''] };
   const real = getJSON; getJSON = async (u, ...a) => {
+    if (u === 'api/time?minute=1') return MINUTE(window.TIME_HOLD ? [] : window.TIME_NA ? ['wwvb'] : ['rtz', 'msf', 'rbu', 'dcf77', 'dcf77p', 'als162', 'pcsk225'].filter((k) => k !== 'rtz' || !window.TIME_NONE));
     const d = await real(u, ...a);
     if (u === 'status.json') { d.lf_clock = { utc_ms: Date.now() - 2.31, hold: false, minutes: 20, best: 'dcf77p' }; return d; }
     if (!u.startsWith('api/time') || !d.on) return d;
@@ -42,7 +73,11 @@ const TIME_READ = `{
       Object.assign(d, { ref: 'wwvb' });
     }
     if (window.TIME_NONE) { delete M.rtz; Object.assign(d.stations.find((s) => s.key === 'rtz'), { state: 'nothing', snr: null, ok: 0, last: undefined, bits: '', min: null }); }
-    d.avg = { state: 'on', minutes: 20, need: 3, utc_ms: d.now - 2.31, pc_us: window.TIME_MS ? 2000 : 2310, sigma_us: window.TIME_MS ? 210 : 212, age_s: 47, path_us: window.TIME_MS ? null : 990, best: 'dcf77p', used: ['msf', 'dcf77', 'dcf77p', 'als162', 'pcsk225'] };
+    d.avg = { state: 'on', minutes: 20, need: 3, utc_ms: d.now - 2.31, pc_us: window.TIME_MS ? 2000 : 2310, sigma_us: window.TIME_MS ? 210 : 212, age_s: 47, path_us: window.TIME_MS ? null : 990, best: 'dcf77p', used: ['msf', 'rbu', 'dcf77p', 'als162', 'pcsk225'] };
+    // … each against it: RTZ too far from the rest, so left out; not told from outside, nor while none is measured
+    if (!window.TIME_MS && !window.TIME_HOLD) d.avg.says = window.TIME_NA ? { wwvb: { off_us: 0, sd_us: 328, in: true } } : { rtz: { off_us: -1480, sd_us: 318, in: false }, msf: { off_us: 134, sd_us: 152, in: true },
+      rbu: { off_us: -365, sd_us: 300, in: true }, dcf77p: { off_us: -3, sd_us: 21, in: true }, als162: { off_us: -113, sd_us: 157, in: true }, pcsk225: { off_us: 16, sd_us: 202, in: true } };
+    if (window.TIME_NONE && d.avg.says) delete d.avg.says.rtz;
     if (window.TIME_NA) Object.assign(d.avg, { sigma_us: 372, best: 'wwvb', used: ['wwvb'] });
     if (window.TIME_HOLD) Object.assign(d.avg, { state: 'hold', sigma_us: 1240, age_s: 4100 });
     if (window.TIME_MS) d.ntp = null;                  // the home network's and the manager's alone
@@ -165,7 +200,7 @@ export const SCENES = {
   // the RTTY palette: the decoders' columns over the merge, as high as the waterfall
   rtty: { views: MAIN, run: async (p) => { await tab('waterfall')(p); await pause(1500); await p.eval("document.querySelector('#wf-rtty').click()"); await pause(2500); } },
   // the long-wave time signals: the clocks, how far apart they are over a day (station.sh's are invented), the codes
-  time: { views: MAIN, full: true, ready: "document.querySelectorAll('#time-hist svg').length > 5 && document.querySelectorAll('#time-now tbody tr').length === 7", wait: 800,
+  time: { views: [...MAIN, 'low'], full: true, ready: "document.querySelectorAll('#time-hist svg').length > 5 && document.querySelectorAll('#time-now tbody tr').length === 7", wait: 800,
     run: async (p) => {
       await p.until("document.querySelector('#nav-time') && !document.querySelector('#nav-time').hidden", 8000);
       await p.eval(TIME_READ);

@@ -946,14 +946,38 @@ td.bad, .bad { color: var(--bad); } .ok { color: var(--ok); }
 .grid tr.ok td, .grid tr.ok td b { color: var(--ok); }
 /* what a packet says (Passed on → What was sent): wraps, the table's other cells do not */
 /* Time signals (timesig.js): the clocks' table and a plot a station */
-.ts-top { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-4) var(--space-7); align-items: center; margin-bottom: var(--space-5); }
-.ts-big { display: block; font-size: var(--type-clock-size); line-height: var(--type-clock-line); font-weight: var(--weight-regular); font-variant-numeric: tabular-nums; }
+.ts-top { display: grid; grid-template: "dial head" auto "dial plots" auto "dial about" 1fr / min(45%, 640px, max(280px, 100vh - 112px)) minmax(0, 1fr); gap: var(--space-5) var(--space-7); margin-bottom: var(--space-5); }
+/* the studio clock (time-dial.js): a picture, whole in a low window too; its time as a text is for who cannot see it */
+.ts-dial { grid-area: dial; position: relative; align-self: start; aspect-ratio: 1; background: var(--well); }
+.ts-dial canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.ts-dial b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.ts-head { grid-area: head; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-7); }
 .ts-date { font-size: var(--type-title-size); line-height: var(--type-title-line); }
-.ts-big.ok { color: var(--ok); } .ts-big.warn { color: var(--warn); }
-.ts-sure { margin: var(--space-3) 0 0; } .ts-sure b { font-size: var(--type-figure-size); line-height: var(--type-figure-line); font-weight: var(--weight-strong); font-variant-numeric: tabular-nums; }
-.ts-about p { margin: 0; max-width: 80ch; } .ts-about p + p { margin-top: var(--space-3); }
+/* the minute's tape and where each station puts the second: one gutter, one right edge */
+.ts-plots { grid-area: plots; display: grid; gap: var(--space-5); min-width: 0; }
+.ts-plots h2 { margin: 0 0 var(--space-3); }
+.ts-plots h2 .mut { margin-left: var(--space-3); line-height: var(--type-label-line); }
+.ts-tape { position: relative; } .ts-tape canvas { display: block; width: 100%; }
+.ts-hand { --tone: var(--text); position: absolute; left: -1px; width: 2px; background: var(--tone); }
+.ok .ts-hand { --tone: var(--ok); } .warn .ts-hand { --tone: var(--warn); }
+.ts-hand b { position: absolute; top: 100%; left: -11px; width: 24px; background: var(--tone); color: var(--text-inverse); font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--weight-strong); font-style: normal; text-align: center; font-variant-numeric: tabular-nums; }
+.ts-hand.glide { transition: transform 1s linear; }          /* a clock's hand, no transition of the page */
+.ts-spread { --tone: var(--ok); } .ts-spread.warn { --tone: var(--warn); }
+.ts-spread svg { display: block; }
+.ts-spread text { fill: var(--text); font-size: var(--type-label-size); dominant-baseline: central; }
+.ts-spread .nm { font-weight: var(--weight-strong); } .ts-spread .off .nm { fill: var(--text-2); font-weight: var(--weight-regular); }
+.ts-spread .ax { fill: var(--text-3); } .ts-spread .far { fill: var(--text-2); }
+.ts-spread .bg { fill: var(--bg); } .ts-spread .hit { fill: transparent; } .ts-spread g:hover .hit { fill: var(--hover); }
+.ts-spread .band { fill: var(--tone); fill-opacity: .16; }
+.ts-spread .gl { stroke: var(--grid); } .ts-spread .mid { stroke: var(--tone); stroke-width: 2; }
+.ts-spread .bar { stroke: var(--time); stroke-width: 2; stroke-opacity: .6; }
+.ts-spread .pt { fill: var(--time); } .ts-spread .pt.out { fill: var(--bg); stroke: var(--time); stroke-width: 2; }
+.ts-spread .pc { fill: var(--text-2); }
+.ts-sure { margin: 0; } .ts-sure b { font-size: var(--type-figure-size); line-height: var(--type-figure-line); font-weight: var(--weight-strong); font-variant-numeric: tabular-nums; }
+.ts-about { grid-area: about; } .ts-about p { margin: 0; max-width: 80ch; } .ts-about p + p { margin-top: var(--space-3); }
 .ts-top .wrap { grid-column: 1 / -1; max-width: 640px; }
-@media (max-width: 671px) { .ts-top { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1055px) { .ts-top { grid-template: "dial head" auto "dial about" 1fr "plots plots" auto / 45% minmax(0, 1fr); } }
+@media (max-width: 671px) { .ts-top { grid-template: "dial" auto "head" auto "plots" auto "about" auto / minmax(0, 1fr); } .ts-plots h2 .mut { display: block; margin-left: 0; } }
 /* the strongest station that is read: its row in every table, its plot's name */
 .grid tr.ts-best td { background: var(--accent-soft); }
 .grid tr.ts-best td:first-child { box-shadow: inset 3px 0 0 var(--accent); }

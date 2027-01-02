@@ -18,6 +18,7 @@
     <file>aprs.js</file>
     <file>rotation.js</file>
     <file>waterfall.js</file>
+    <file>time-dial.js</file>
     <file>timesig.js</file>
     <file>tour.js</file>
     <file>link.js</file>

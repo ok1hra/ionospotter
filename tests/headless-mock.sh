@@ -727,7 +727,11 @@ PY
 tm=$(curl -s "http://127.0.0.1:$H2/api/time" | python3 -c "
 import json,sys
 d=json.load(sys.stdin); n=d['ntp']; print(n['up'], n['this_pc'], n['synced'], n['clients'], 'list' in n, d['avg']['state'])")
+ti=$(curl -s "http://127.0.0.1:$H2/api/time?minute=1" | python3 -c "
+import json,sys
+d=json.load(sys.stdin); print(sorted(d), d['on'], isinstance(d['stations'], list))")
 kill -TERM $P2; wait $P2 2>/dev/null
+[[ $ti == "['on', 'stations'] True True" ]]; check "… the minute's symbols for its tape ($ti)" $?
 [[ $to == $'pcsk225 frame True True\nNone' && $tn == "48 228 0 INIT" && $tm == "True True False 1 False place" ]]
 check "… the palette's view of a station, the NTP server answers that it has no time yet ($to; $tn; $tm)" $?
 [[ $code == 403 ]] && grep -q settings_from "$T/r.json"
