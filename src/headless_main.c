@@ -7221,13 +7221,15 @@ static char *web_ohf(GHashTable *q, SkimHdWebWho who, guint *st, const char **ty
  * minutes too, ?ref=<station> compared with that one; with the NTP server's
  * state, its clients' addresses for the manager alone. From outside every
  * time is a whole millisecond. ?scope=<station>&since=<n>: what that station's
- * decoder sees, for the waterfall's palette TIME. */
+ * decoder sees, for the waterfall's palette TIME. ?minute=1: the minute's
+ * symbols as they come, for the page's tape. */
 static char *web_time(GHashTable *q, SkimHdWebWho who, guint *st, const char **type, gpointer user) {
   (void)st; (void)type;
   Hd *h = user;
   if (!h->timesig) { return g_strdup("{\"on\":false}"); }
   const char *hs = q ? g_hash_table_lookup(q, "hours") : NULL, *ref = q ? g_hash_table_lookup(q, "ref") : NULL;
   const char *scope = q ? g_hash_table_lookup(q, "scope") : NULL, *since = q ? g_hash_table_lookup(q, "since") : NULL;
+  if (q && g_hash_table_lookup(q, "minute")) { return skim_hd_timesig_minute_json(h->timesig); }
   if (scope) {
     return skim_hd_timesig_scope_json(h->timesig, scope, since ? g_ascii_strtoll(since, NULL, 10) : G_MININT64, who == SKIM_HD_WEB_PUBLIC,
                                       g_get_real_time());

@@ -105,6 +105,12 @@ typedef struct {
   guint    minutes;                     /* … it stands on                         */
   guint32  used;                        /* the stations of the newest one, bits   */
   int      best;                        /* the one that weighs the most there     */
+  guint32  said;                        /* those that said something then, bits   */
+  float    off_us[SKIM_TS_N];           /* … how much later than this clock's its
+                                         * second begins by it: its way, the receive
+                                         * path and its signal's own lateness off  */
+  float    sd_us[SKIM_TS_N];            /* … and how sure that is, the path's own
+                                         * error not in it: it is common to all    */
 } SkimTimesigNow;
 gboolean skim_hd_timesig_now(SkimHdTimesig *h, gint64 raw_us, SkimTimesigNow *o);
 void     skim_hd_timesig_set_ppm(SkimHdTimesig *h, double ppm);
@@ -123,11 +129,17 @@ char    *skim_hd_timesig_clock_json(SkimHdTimesig *h, gboolean coarse, gint64 no
  * so far; PCSK225: its last frames, bit by bit. With the transmitter's place
  * and how far it is ("km", with a locator); coarse as below. */
 char    *skim_hd_timesig_scope_json(SkimHdTimesig *h, const char *station, gint64 since, gboolean coarse, gint64 now_us);
+/* /api/time?minute=1: the minute as each station's code is read, for the page's
+ * tape, once a second: the second it has come to, its symbols so far and those
+ * of the minute before (PCSK225: "step":3, a character a 3-s step). No time of
+ * day in it, so the same for everyone. */
+char    *skim_hd_timesig_minute_json(SkimHdTimesig *h);
 /* /api/time. hours 0 = now only, else the minutes of that long too (≤ 48;
  * ref = whose seconds the others are compared with, NULL = the best).
  * coarse: for a visitor from outside — every time to a whole millisecond, as
  * the ways from several transmitters would say where the station stands; how
- * sure the averaged clock is (sigma_us) to 10 us: that says nothing of it. */
+ * sure the averaged clock is (sigma_us) to 10 us: that says nothing of it. What
+ * each station says against it ("says") not at all. */
 char    *skim_hd_timesig_json(SkimHdTimesig *h, guint hours, const char *ref, gboolean coarse, gint64 now_us);
 
 G_END_DECLS

@@ -49,6 +49,7 @@
 <script src="neteq/iqplayer.js" defer></script>
 <script src="waterfall.js" defer></script>
 <script src="time-palette.js" defer></script>
+<script src="time-dial.js" defer></script>
 <script src="timesig.js" defer></script>
 <script src="tour.js" defer></script>
 <script src="link.js" defer></script>
@@ -497,7 +498,14 @@
   <!-- the long-wave time signals (timesig.js, docs/TIMESIGNALS.md): in the rail while a band decodes them -->
   <section id="tab-time" hidden>
     <div class="chart-card ts-top">
-      <div><b class="ts-big" id="time-clock" role="timer">--:--:--</b><span class="ts-date" id="time-date"></span><p class="ts-sure" id="time-sure" title="One standard deviation: two times of three the clock is nearer than this. Most of it is the receiver's own delay, which is not known better." hidden></p></div>
+      <div class="ts-dial"><canvas id="time-dial" aria-hidden="true"></canvas><b id="time-clock" role="timer">--:--:--</b></div>
+      <div class="ts-head"><span class="ts-date" id="time-date"></span><p class="ts-sure" id="time-sure" title="One standard deviation: two times of three the clock is nearer than this. Most of it is the receiver's own delay, which is not known better." hidden></p></div>
+      <div class="ts-plots">
+        <div id="time-min" hidden><h2>This minute <span class="mut">a narrow bar is a 0, a wide one a 1; pale: the minute before, until this one is read</span></h2>
+          <div class="ts-tape" id="time-tape" title="A code tells the minute that begins next, by its own country's clock; WWVB's the one it is sent in, in UTC."><canvas role="img" aria-label="the minute each station is sending, second by second; the table The codes has it in characters"></canvas><i class="ts-hand" aria-hidden="true"><b></b></i></div></div>
+        <div id="time-spread" hidden><h2>Where each station puts the second <span class="mut" id="time-spread-sub"></span></h2>
+          <div class="ts-spread" id="time-spread-p"></div></div>
+      </div>
       <div class="ts-about"><p id="time-avg"></p><p class="mut" id="time-ntp" hidden></p></div>
       <div class="wrap" id="time-ntp-w" hidden><table id="time-ntp-t" class="grid"></table></div>
     </div>

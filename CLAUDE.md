@@ -416,7 +416,7 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   libohf is never linked or shipped (`ohf-ref` only). → docs/OHF.md.
 - **The long-wave time signals** (a band's `time`, off; `LF=138000
   time,rate=192`; `src/headless/timesig_dec.c`, `timesig.c`, `timesig_synth.c`
-  = the test signal only; `web/timesig.js`, `/api/time`) — RTZ … PCSK225 in one
+  = the test signal only; `web/timesig.js`, `time-dial.js`, `/api/time`) — RTZ … PCSK225 in one
   192-kHz band, each decoded and its second timed; two stations are compared on
   the same samples, never by the PC's clock. On 60 kHz MSF or WWVB, the nearer by
   the locator (`skim_timesig_near`, status.json `time_near`): the other is nowhere. On both antennas (`in=12`) each is
@@ -429,7 +429,8 @@ is a GitHub Issue; what was done and why is in git and in docs/.
   UTC from every locked station against `CLOCK_MONOTONIC_RAW`, the ways, the
   signals' own lateness and the receive path taken off; this PC's clock is
   never read for it nor set by it. NTP to private addresses only, client
-  questions only, nothing amplified. A change of the bitstream's filters or of
+  questions only, nothing amplified. What each station says against it
+  (`avg.says`, µs) never goes outside. A change of the bitstream's filters or of
   the agent's transport = the path measured anew. Port 123 needs a right the
   unit must give. Gates `ntp`, `timesig-ab`. → docs/NTP.md, docs/TIMESIGNALS.md
   ("The averaged clock").

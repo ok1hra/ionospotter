@@ -1,5 +1,7 @@
 // The page Time signals (#tab-time; docs/TIMESIGNALS.md): UTC averaged from
-// them all, large, and who the NTP server gives it to (docs/NTP.md); then the
+// them all on a studio clock, the minute as it is read, where each station puts
+// the second (the three drawn by time-dial.js) and who the NTP server gives the
+// time to (docs/NTP.md); then the
 // long-wave time signals one band holds, the strongest first, the best one lit
 // — each station's clock as it is read, how far its
 // second is from the reference's and from the station's computer's, the minute as it
@@ -12,7 +14,7 @@
 'use strict';
 
 const TimeSig = (() => {
-  const S = { d: null, hist: null, histAt: 0, at: 0, off: 0, asked: [], hours: 6, ref: '', busy: false, timer: 0 };
+  const S = { d: null, hist: null, histAt: 0, at: 0, off: 0, asked: [], hours: 6, ref: '', busy: false, timer: 0, sec: -1, lanes: [], min: null, minAt: 0, asking: false };
   const STATE = { nothing: ['no carrier', '', 'its carrier is not heard now'],
     carrier: ['carrier', '', 'the carrier is there; its seconds are not found yet'],
     seconds: ['seconds', '', 'its seconds are found; the minute is being read'],
@@ -58,8 +60,10 @@ const TimeSig = (() => {
     const s = d.stations.find((x) => x.key === best(d));
     return s && s.utc ? utcOf(s) : null;
   }
+  const tone = () => ['ok', 'warn'].find((k) => $('#time-clock').classList.contains(k)) || 'text';
   function bigClock() {
     const c = $('#time-clock'), ms = utcNow(), x = ms === null ? null : new Date(ms);
+    TimeDial.dial($('#time-dial'), { t: x ? hms(ms) : '--:--:--', ms: x ? x.getUTCMilliseconds() : 0, tone: `--${tone()}` });
     const t = x ? hms(ms) : '--:--:--', dt = x ? `${DAY[x.getUTCDay()]} ${x.getUTCDate()} ${MONTH[x.getUTCMonth()]} ${x.getUTCFullYear()} · UTC` : 'no station read yet';
     if (c.textContent !== t) c.textContent = t;
     if ($('#time-date').textContent !== dt) $('#time-date').textContent = dt;
@@ -85,6 +89,73 @@ const TimeSig = (() => {
         : 'The clock runs once a station is read: two whole minutes of a code that say the same.';
     }
     $('#time-avg').innerHTML = t;
+  }
+
+  // ---- the minute as it is read, and where each station puts the second -----------------
+  // A row a transmitter: DCF77 is one, by its amplitude or its phase. Those read now, those the clock stood on last.
+  const READS = new Set(['seconds', 'time', 'locked']);
+  function lanes(d) {
+    const a = d.avg || {}, says = a.says || {}, used = a.used || [], of = (k) => d.stations.find((s) => s.key === k);
+    const read = (s) => !!s && READS.has(s.state);
+    const l = sorted(d).filter((s) => s.rx && s.key !== 'dcf77p').map((s) => {
+      const p = s.key === 'dcf77' ? of('dcf77p') : null;
+      return { key: s.key, code: !read(s) && read(p) ? p.key : s.key, name: s.name, on: read(s) || read(p), how: says[s.key] || (p && says[p.key]) || null, phase: !!(p && says[p.key]),
+        was: used.includes(s.key) || !!(p && used.includes(p.key)) };
+    }).filter((x) => x.on || x.was);
+    // the surest first; two about as sure do not change places with every minute. Where that is not told (from outside,
+    // before the average runs) the one whose code is written over the tape, then the strongest
+    const had = S.lanes.map((x) => x.key), sd = (x) => (x.how ? x.how.sd_us : 1e9);
+    l.sort((x, y) => (had.includes(x.key) ? had.indexOf(x.key) : 99) - (had.includes(y.key) ? had.indexOf(y.key) : 99));
+    for (let moved = true; moved;) {
+      moved = false;
+      for (let i = 1; i < l.length; i++) if (sd(l[i - 1]) > 1.25 * sd(l[i])) { [l[i - 1], l[i]] = [l[i], l[i - 1]]; moved = true; }
+    }
+    const k = l.findIndex(told);
+    if (!a.says && k > 0) l.unshift(...l.splice(k, 1));
+    return l;
+  }
+  const told = (l) => l.on && typeof TimePal !== 'undefined' && TimePal.parts(l.code, '').length > 0;      // its code's parts are known here
+  function drawTape() {
+    const ms = utcNow(), none = ms === null || !S.lanes.length;
+    $('#time-min').hidden = none;
+    if (none) return;
+    const sec = Math.floor(ms / 1000) % 60, late = Date.now() - S.minAt > 10000;
+    const rows = S.lanes.map((l) => {
+      const m = !late && l.on && S.min ? S.min.get(l.code) : null;
+      // a symbol is read some seconds after it was sent: just after a minute began the answer is still the one before
+      const same = m && m.sec <= sec;
+      return { name: l.name, code: l.code, on: l.on, step: m ? m.step : 1, now: same ? m.bits : '', was: !m ? '' : same ? m.was : m.bits };
+    });
+    const r = rows.find(told);
+    const box = $('#time-tape');
+    for (const k of ['ok', 'warn']) box.classList.toggle(k, tone() === k);
+    TimeDial.tape(box, { rows, sec, who: r ? r.name : '', parts: r ? TimePal.parts(r.code, r.now) : [] });
+  }
+  // … its symbols, once a second while the page is looked at
+  async function askMinute() {
+    if (S.asking || document.hidden || !S.lanes.some((l) => l.on)) return;
+    S.asking = true;
+    try {
+      const m = await getJSON('api/time?minute=1');
+      if (m.on) { S.min = new Map(m.stations.map((s) => [s.key, s])); S.minAt = Date.now(); drawTape(); }
+    } catch (e) { /* the page's own poll says what is wrong */ }
+    S.asking = false;
+  }
+  // each station's second against the averaged clock's: from outside its microseconds are not told, so not drawn
+  function drawSpread() {
+    const d = S.d, a = d && d.avg, on = !!a && (a.state === 'on' || a.state === 'hold') && !d.coarse && !!S.lanes.length;
+    $('#time-spread').hidden = !on;
+    if (!on) return;
+    const sure = round(a.sigma_us), side = (us) => (us > 0 ? 'later' : 'earlier');
+    $('#time-spread-sub').textContent = a.state === 'hold' ? `none is measured now; the band: how sure the clock still is, ±${sure}` : `the bar: how surely that is known; the band: the averaged clock itself, ±${sure}`;
+    const rows = S.lanes.map((l) => {
+      const h = a.state === 'on' ? l.how : null;
+      return { name: l.name, on: !!h, off: h ? h.off_us : null, sd: h ? h.sd_us : 0, in: !!h && h.in,
+        tip: !h ? `${l.name}: not measured this minute` : `${l.name}${l.phase ? ', by its phase' : ''}: its second begins ${round(Math.abs(h.off_us))} ${side(h.off_us)} than the averaged clock's, known to ±${round(h.sd_us)}; its way here and what its signal is known to come late by are taken off${h.in ? '' : ' — too far from the others, left out'}` };
+    });
+    TimeDial.spread($('#time-spread-p'), { rows, sigma: a.sigma_us, tone: a.state === 'hold' ? 'warn' : 'ok', pc: -a.pc_us,
+      pcTip: `the clock of the station's computer: its second begins ${round(Math.abs(a.pc_us))} ${side(-a.pc_us)}`,
+      label: `Where each station puts the beginning of the second against the averaged clock: ${rows.filter((r) => r.off !== null).map((r) => `${r.name} ${span(r.off)}`).join(', ') || 'none measured now'}; the station's computer ${span(-a.pc_us)}; + is late` });
   }
   // the NTP server's state: the home network and the manager alone get it
   function drawNtp(d) {
@@ -181,7 +252,10 @@ const TimeSig = (() => {
     drawAnts(d);
     drawAvg(d);
     drawNtp(d);
+    S.lanes = lanes(d);
     bigClock();
+    drawTape();
+    drawSpread();
     const sel = $('#time-ref');
     const opts = d.stations.filter((s) => s.rx);
     if (sel.dataset.sig !== opts.map((s) => s.key).join()) {
@@ -194,11 +268,15 @@ const TimeSig = (() => {
       `${d.place ? '' : ' (not now: the station has no locator)'}. Late here: against the clock of the station's computer, with the delay of the network and the board in it.` +
       `${clk === null ? '' : ` By all the carriers the board's clock runs ${signed(clk, 3)} ppm.`}${d.coarse ? ' From outside the times are whole milliseconds.' : ''}`;
   }
-  function clocks() {                               // the clocks go on between two answers, each second as it begins
-    bigClock();
+  function clocks() {                               // the clocks go on between two answers, each second as it begins (and its half: the colon)
     clearTimeout(S.timer);
-    const ms = utcNow();
-    S.timer = setTimeout(clocks, ms === null ? 250 : 1003 - (((ms % 1000) + 1000) % 1000));
+    const ms = utcNow(), sec = ms === null ? -1 : Math.floor(ms / 1000);
+    S.timer = setTimeout(clocks, ms === null ? 250 : 503 - (((ms % 500) + 500) % 500));
+    bigClock();
+    if (ms !== null && sec === S.sec) { askMinute(); return; }
+    S.sec = sec;
+    drawTape();
+    TimeDial.beat($('#time-spread-p'));
     for (const c of document.querySelectorAll('#time-now .ts-clock')) {
       const s = S.d && S.d.stations.find((x) => x.key === c.dataset.ts);
       const t = s && s.utc ? hms(utcOf(s)) : '–';
@@ -316,7 +394,8 @@ const TimeSig = (() => {
   });
   on('#time-ref', 'change', (e) => { S.ref = e.target.value; load(true); });
   let rs = 0;
-  addEventListener('resize', () => { clearTimeout(rs); rs = setTimeout(() => { if (tab === 'time') drawHist(); }, 150); });
+  addEventListener('resize', () => { clearTimeout(rs); rs = setTimeout(() => { if (tab === 'time') { bigClock(); drawTape(); drawSpread(); drawHist(); } }, 150); });
+  addEventListener('sk-fonts', () => { delete $('#time-dial').dataset.sig; if (tab === 'time') { bigClock(); drawTape(); } });
   if (tab === 'time') tabs.time.enter();
   return { state: S, span };
 })();

@@ -128,6 +128,8 @@ typedef struct {                        /* the line through them                
   guint32  used;
   int      best;
   gint64   leap;                        /* the UTC midnight a leap second precedes, 0 */
+  guint32  said;                        /* who spoke in the newest minute, bits   */
+  float    off[SKIM_TS_N], sd[SKIM_TS_N];   /* … how far from the line, how sure  */
 } AvgFit;
 
 struct _SkimHdTimesig {
@@ -366,7 +368,7 @@ static void avg_reset(SkimHdTimesig *h) {
   g_mutex_unlock(&h->fit_mx);
 }
 
-static void avg_line(SkimHdTimesig *h, double sys, guint32 used, int best) {
+static void avg_line(SkimHdTimesig *h, double sys, guint32 used, int best, const Say *s, guint n) {
   AvgFit f = { .on = h->navg >= AVG_LEAST, .sys = sys, .d0 = h->avg_d0, .minutes = h->navg, .used = used, .best = best, .leap = h->leap };
   const AvgMin *l = &h->avg[h->navg - 1];
   f.raw0 = l->raw;
@@ -386,6 +388,11 @@ static void avg_line(SkimHdTimesig *h, double sys, guint32 used, int best) {
   f.vaa = s2 / det;
   f.vab = -s1 / det;
   f.vbb = s0 / det;
+  for (guint i = 0; i < n; i++) {
+    f.said |= 1u << s[i].id;
+    f.off[s[i].id] = (float)(s[i].d - fit_at(&f, s[i].raw, NULL));
+    f.sd[s[i].id] = (float)sqrt(s[i].v);
+  }
   g_mutex_lock(&h->fit_mx);
   h->fit = f;
   g_mutex_unlock(&h->fit_mx);
@@ -480,7 +487,7 @@ static void avg_minute(SkimHdTimesig *h, const Row *r) {
     memmove(h->avg, h->avg + 1, --h->navg * sizeof *h->avg);
   }
   h->avg[h->navg++] = (AvgMin){ raw, d, se };
-  avg_line(h, sqrt(sys * sys + h->rx[h->at[best]].path_sd * h->rx[h->at[best]].path_sd), used, best);
+  avg_line(h, sqrt(sys * sys + h->rx[h->at[best]].path_sd * h->rx[h->at[best]].path_sd), used, best, s, n);
   if (h->fit.on && !h->avg_said) {
     h->avg_said = TRUE;
     g_message("time: the averaged clock runs, mostly by %s", SKIM_TS_STATION[best].name);
@@ -509,6 +516,9 @@ gboolean skim_hd_timesig_now(SkimHdTimesig *h, gint64 raw_us, SkimTimesigNow *o)
   o->minutes = f.minutes;
   o->used = f.used;
   o->best = f.best;
+  o->said = f.said;
+  memcpy(o->off_us, f.off, sizeof o->off_us);
+  memcpy(o->sd_us, f.sd, sizeof o->sd_us);
   return TRUE;
 }
 
@@ -1139,6 +1149,19 @@ static void avg_put(SkimHdTimesig *h, GString *o, gboolean coarse, gint64 now_us
       if (t.used & (1u << i)) { g_string_append_printf(o, "%s\"%s\"", k++ ? "," : "", SKIM_TS_STATION[i].key); }
     }
     g_string_append_c(o, ']');
+    if (!coarse && !t.hold) {           /* each station against it: microseconds, so never from outside */
+      g_string_append(o, ",\"says\":{");
+      k = 0;
+      for (guint i = 0; i < SKIM_TS_N; i++) {
+        if (!(t.said & (1u << i))) { continue; }
+        g_string_append_printf(o, "%s\"%s\":{", k++ ? "," : "", SKIM_TS_STATION[i].key);
+        num(o, "off_us", t.off_us[i], "%.1f");
+        g_string_append_c(o, ',');
+        num(o, "sd_us", t.sd_us[i], "%.0f");
+        g_string_append_printf(o, ",\"in\":%s}", t.used & (1u << i) ? "true" : "false");
+      }
+      g_string_append_c(o, '}');
+    }
   }
   g_string_append_c(o, '}');
 }
@@ -1229,6 +1252,33 @@ char *skim_hd_timesig_scope_json(SkimHdTimesig *h, const char *station, gint64 s
     g_free(q);
   }
   g_mutex_unlock(&h->lock);
+  return g_string_free(o, FALSE);
+}
+
+char *skim_hd_timesig_minute_json(SkimHdTimesig *h) {
+  if (!h) { return g_strdup("{\"on\":false}"); }
+  GString *o = g_string_new("{\"on\":true,\"stations\":[");
+  guint k = 0;
+  g_mutex_lock(&h->lock);
+  for (guint i = 0; i < SKIM_TS_N; i++) {
+    if (!h->near[i] || h->at[i] < 0) { continue; }
+    SkimTsStatus st[ANTS];
+    const guint an = ant_shown(h, i, st);
+    const SkimTsDec *d = h->d[an][i];
+    char bits[61], was[61];
+    guint sec = st[an].minute_sec;
+    if (i == SKIM_TS_PCSK225) {
+      sec = skim_ts_dec_steps(d, bits, was);
+    } else {
+      memcpy(bits, st[an].bits, sizeof bits);
+      skim_ts_dec_minute_was(d, was);
+    }
+    if (sec >= 60) { continue; }
+    g_string_append_printf(o, "%s{\"key\":\"%s\",\"step\":%d,\"sec\":%u,\"bits\":\"%s\",\"was\":\"%s\"}", k++ ? "," : "", SKIM_TS_STATION[i].key,
+                           i == SKIM_TS_PCSK225 ? 60 / SKIM_TS_STEPS : 1, sec, bits, was);
+  }
+  g_mutex_unlock(&h->lock);
+  g_string_append(o, "]}");
   return g_string_free(o, FALSE);
 }
 

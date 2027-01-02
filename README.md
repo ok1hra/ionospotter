@@ -232,7 +232,7 @@ The [manual](docs/MANUAL.md) walks through every part of the page.
 | --- | --- |
 | **Status** | An azimuthal map of the spots (grayline, heat map, VOACAP prediction), the bands with each mode's spots and a heat map of the continents heard, the DX cluster with watched calls, the spot search, the engine's details |
 | **Waterfall** | One band live, with sound (CW, SSB, I/Q), an S-meter, the decoder palettes (CW, RTTY, FT8, JS8, WSPR, JTTY, OHF, TIME) and, on a phased band, each antenna alone and the phasing panel |
-| **Time signals** | While a band decodes them: UTC averaged from them, large; the long-wave time stations' clocks (MSF, DCF77, ALS162 …), how far their seconds are apart, now and over two days |
+| **Time signals** | While a band decodes them: UTC averaged from them on a studio clock, the minute as each code is read, where each station puts the second; the long-wave time stations' clocks (MSF, DCF77, ALS162 …), how far their seconds are apart, now and over two days |
 | **Statistics** | Two years of history: spots per hour by band and mode, active decoders, CPU and temperature, its data on the disk (at home only), losses, the Red Pitaya, whether phasing pays, the spot database, visitors |
 | **Settings** | Seven tabs for the manager — Station, Receiver, Bands & modes, Decoders, Spots out, Visitors, System —, apart under them the **Log** (the program's log and the visitors' sign-ins), and the setup guide |
 | **About** | The authors and the decoders it runs on ([Credits](#credits)) |

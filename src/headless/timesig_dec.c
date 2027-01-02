@@ -490,6 +490,7 @@ struct _SkimTsDec {
   double   next_look;                   /* the next second searched               */
   double   last_frame;
   SkimTsFrame fr[FRAMES];               /* a ring                                 */
+  gint64   step[2 * SKIM_TS_STEPS];     /* the 3-s steps a time was read in, a ring by their number */
   gint64   nfr;
 };
 
@@ -1319,6 +1320,7 @@ static void pcsk_frame(SkimTsDec *d, const float *ph, gint64 b0, double at, guin
     d->bad++;
     return;
   }
+  d->step[(t.utc / 3) % G_N_ELEMENTS(d->step)] = t.utc / 3;
   const double mark = (double)b0 + at;
   /* the seconds: the first frame says where they are, the rest are counted */
   if (!d->synced) {
@@ -1507,6 +1509,21 @@ void skim_ts_dec_minute_was(const SkimTsDec *d, char out[61]) {
   const guint s = second_of_minute(d, d->last_sec);
   if (d->nrec < s + 61u) { return; }
   for (guint j = 0; j < 60; j++) { out[j] = sym_char(d, d->rec[(d->nrec - 1 - s - 60 + j) % NREC].best); }
+}
+
+guint skim_ts_dec_steps(const SkimTsDec *d, char now[SKIM_TS_STEPS + 1], char was[SKIM_TS_STEPS + 1]) {
+  memset(now, 0, SKIM_TS_STEPS + 1);
+  memset(was, 0, SKIM_TS_STEPS + 1);
+  const gint64 last = d->pcsk && d->synced ? utc_of(d, d->last_sec) : 0;
+  if (!last) { return 60; }
+  const gint64 utc = last + (gint64)floor(((double)d->n - d->last_mark) / d->sec_len), first = (utc - utc % 60) / 3;
+  for (guint j = 0; j < SKIM_TS_STEPS; j++) {
+    const gint64 k = first + j, w = k - SKIM_TS_STEPS;
+    const double at = d->last_mark + (double)(3 * k - last) * d->sec_len;       /* looked for up to next_look */
+    now[j] = d->step[k % G_N_ELEMENTS(d->step)] == k ? '1' : at + PCSK_PAD > d->next_look ? ' ' : '0';
+    was[j] = d->step[w % G_N_ELEMENTS(d->step)] == w ? '1' : '0';
+  }
+  return (guint)(utc % 60);
 }
 
 void skim_ts_dec_status(const SkimTsDec *d, SkimTsStatus *o) {
