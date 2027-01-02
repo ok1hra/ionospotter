@@ -63,6 +63,7 @@
     <file>wspr-palette.js</file>
     <file>jtty-palette.js</file>
     <file>time-palette.js</file>
+    <file>ncdxf-palette.js</file>
     <file>jtty/jtty-rxlog.js</file>
     <file>jtty/jtty-rx.js</file>
     <file>jtty/jtty-modem.js</file>

@@ -172,12 +172,12 @@ const SkMap = (() => {
   // default (calls off) gets them once
   if (!(store.v >= 4)) store.calls = true;
   store.v = 4;
-  const opt = { grayline: true, borders: true, prefixes: true, lines: true, dots: true, calls: true, db: false, zoom: 0, heat: false,
+  const opt = { grayline: true, borders: true, prefixes: true, lines: true, dots: true, calls: true, db: false, zoom: 0, heat: false, ncdxf: true, bcn: '',
                 voacap: false, voaBand: '', voaHour: null, ...store };   // a new viewer: calls, no SNR, no heat (Dan, 2026-11-27; calls 2026-12-06)
   // HEAT hides the spots' layers (and the grayline) and keeps what they were,
   // to give them back when it goes off; borders and DXCC stay as they are
-  const LAYERS = ['grayline', 'borders', 'prefixes', 'lines', 'dots', 'calls', 'db'];
-  const HEAT_OFF = ['grayline', 'lines', 'dots', 'calls', 'db'];
+  const LAYERS = ['grayline', 'borders', 'prefixes', 'lines', 'dots', 'calls', 'db', 'ncdxf'];
+  const HEAT_OFF = ['grayline', 'lines', 'dots', 'calls', 'db', 'ncdxf'];
   // the two layers that stand alone, HEAT and VOACAP: one at a time
   const OVER = ['heat', 'voacap'];
   const voaOn = () => opt.voacap && typeof Voacap !== 'undefined' && Voacap.on();
@@ -757,6 +757,123 @@ const SkMap = (() => {
     for (const x of bar.querySelectorAll('button[data-k]')) x.classList.toggle('on', ch[x.dataset.k] === x.dataset.v);
   }
 
+  // ---- the NCDXF beacons ------------------------------------------------------------------
+  // The eighteen beacons where they stand (Dan, 2027-01-02): a mast, filled where its last
+  // turn was heard, an outline where it was heard within the hour but not then, small and
+  // faint where it was not; in the colour of the band that carries it best (or of the one
+  // picked). Every ten seconds the schedule moves on: on each band measured the beacon whose
+  // turn it is gets a ring in that band's colour and its call. They lie on a canvas of their
+  // own over the map, so a turn redraws nothing else. Data: ncdxf.js (SkMap.beacons).
+  const BCN = ['20m', '17m', '15m', '12m', '10m'];   // the schedule's order
+  let bcn = null, bcnT = 0;
+  const bcnSlot = () => Math.floor((Date.now() + (bcn.off || 0)) / 10000);
+  const bcnBands = () => { const l = bcn.bands.map((b) => b.band); return l.includes(opt.bcn) ? [opt.bcn] : l; };
+  const db1 = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(Math.round(v))} dB`;
+  // how it came on the bands looked at: best = the band, st = 2 its last turn there, 1 within the hour, 0 not
+  function bcnHow(b) {
+    let best = null;
+    for (const k of bcnBands()) {
+      const s = b.on[k];
+      if (!s || s.snr == null) continue;
+      const x = { k, s, st: s.st === 'h' ? 2 : 1 };
+      if (!best || x.st > best.st || (x.st === best.st && s.snr > best.s.snr)) best = x;
+    }
+    return best || { k: '', s: null, st: 0 };
+  }
+  // the bands whose turn is this beacon's now (the list stands in the schedule's order)
+  const bcnNow = (i, slot) => bcnBands().filter((k) => (((slot - BCN.indexOf(k)) % 18) + 18) % 18 === i);
+  // where they go on this view; their marks and, where there is room, the calls of those heard keep the rest off
+  function placeBeacons(v, boxes) {
+    v.bcn = [];
+    if (!bcn || !opt.ncdxf || bcn.beacons.length !== 18) return;
+    bcn.beacons.forEach((b, i) => {
+      const how = bcnHow(b);
+      if (geo(v.c, b.lat, b.lon).km > v.zoom || (opt.bcn === 'heard' && !how.st)) return;
+      const [x, y] = v.P(b.lat, b.lon);
+      v.bcn.push({ b, i, x, y, ...how });
+      boxes.push([x - 7, y - 8, x + 7, y + 6]);
+    });
+  }
+  function nameBeacons(g, v, boxes) {                // the spots' labels are placed: what is left
+    g.font = SkTheme.font(12, true);
+    for (const m of v.bcn) {
+      const w = g.measureText(m.b.call).width, own = [m.x - 7, m.y - 8, m.x + 7, m.y + 6];
+      const free = (b) => Math.hypot(Math.max(Math.abs(b[0] - v.cx), Math.abs(b[2] - v.cx)), Math.max(Math.abs(b[1] - v.cy), Math.abs(b[3] - v.cy))) < v.rr &&
+        !boxes.some((o) => (o[0] !== own[0] || o[1] !== own[1]) && b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
+      const at = [[m.x + 9, m.y], [m.x - 9 - w, m.y], [m.x - w / 2, m.y + 13], [m.x - w / 2, m.y - 15]].map(([x, y]) => [x, y - 7, x + w, y + 6]);
+      const b = at.find(free);
+      m.name = b || at[m.x + 9 + w > v.size - 4 ? 1 : 0];   // for its turn: over whatever is there
+      m.room = !!b && m.st > 0 && (opt.calls || opt.bcn);
+      if (m.room) boxes.push(b);
+    }
+  }
+  function mast(g, x, y, r) { g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r * 0.9, y + r * 0.7); g.lineTo(x - r * 0.9, y + r * 0.7); g.closePath(); }
+  function drawBeacons() {
+    clearTimeout(bcnT);
+    const cv = el && el.querySelector('.map-bcn');
+    if (!cv || !view) return;
+    const dpr = devicePixelRatio || 1, px = view.size * dpr;
+    if (cv.width !== px) { cv.width = cv.height = px; cv.style.width = cv.style.height = `${view.size}px`; }
+    const g = cv.getContext('2d');
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, px, px);
+    if (!view.bcn || !view.bcn.length) return;
+    g.scale(dpr, dpr);
+    const slot = bcnSlot();
+    g.lineJoin = 'round';
+    for (const pass of [0, 1]) for (const m of view.bcn) {
+      const turn = bcnNow(m.i, slot);
+      if (!!turn.length !== !!pass) continue;        // those whose turn it is over the others
+      const col = m.st ? bandColor(m.k) : SkTheme.c('--text-3'), r = m.st ? 6.5 : 4.5;
+      if (m.st || pass) { mast(g, m.x, m.y, r + 1.5); g.fillStyle = SkTheme.a('--well', 0.75); g.fill(); }
+      mast(g, m.x, m.y, r);
+      if (m.st === 2) { g.fillStyle = col; g.fill(); }
+      g.globalAlpha = m.st || pass ? 1 : 0.6;
+      g.strokeStyle = m.st === 2 ? SkTheme.c('--text') : col; g.lineWidth = m.st ? 1.5 : 1; g.stroke();
+      g.globalAlpha = 1;
+      turn.forEach((k, q) => { g.strokeStyle = bandColor(k); g.lineWidth = 2; g.beginPath(); g.arc(m.x, m.y, 11 + 3.5 * q, 0, 7); g.stroke(); });
+      if (!m.name || !(m.room || pass)) continue;
+      g.font = SkTheme.font(12, true); g.textAlign = 'left'; g.textBaseline = 'middle';
+      g.lineWidth = 3; g.strokeStyle = SkTheme.a('--well', 0.85); g.strokeText(m.b.call, m.name[0], m.name[1] + 7);
+      g.fillStyle = pass ? SkTheme.c('--text') : col; g.fillText(m.b.call, m.name[0], m.name[1] + 7);
+    }
+    bcnT = setTimeout(() => { if (!document.hidden) drawBeacons(); else bcnT = setTimeout(drawBeacons, 10000); }, 10000 - ((Date.now() + (bcn.off || 0)) % 10000) + 30);
+  }
+  const bcnAt = (x, y) => (view && view.bcn || []).reduce((a, m) => { const q = Math.hypot(m.x - x, m.y - y); return q < 10 && (!a || q < a.q) ? { m, q } : a; }, null);
+  const WATT = ['100 W', '10 W', '1 W', '0.1 W'];
+  function bcnText(m) {
+    const now = (Date.now() + (bcn.off || 0)) / 1000, turn = bcnNow(m.i, Math.floor(now / 10));
+    const on = bcn.bands.map(({ band: k }) => {
+      const s = m.b.on[k], col = `<b style="color:${bandColor(k)}">${esc(k)}</b> `;
+      if (!s) return `${col}not measured yet`;
+      if (s.snr == null) return `${col}not heard`;
+      const min = Math.round((now - s.heard) / 60), w = (s.w || []).map((v, q) => `${WATT[q]} ${db1(v).replace(' dB', '')}`).join(', ');
+      return `${col}<b>${w ? `${w} dB` : db1(s.snr)}</b>${s.st === 'h' ? '' : ` ${min} min ago`}`;
+    });
+    return `<span class="spot"><b>${esc(m.b.call)}</b> NCDXF beacon · ${esc(m.b.place)}${m.b.km == null ? '' : ` · ${fmtKm(m.b.km)} ${m.b.az}° <span class="arr" style="transform:rotate(${m.b.az}deg)">↑</span>`}${turn.length ? ` · sends now on ${turn.join(', ')}` : ''}</span>` +
+      on.map((t) => `<span class="spot">${t}</span>`).join('') + (m.b.off ? '<span class="spot">off the air by NCDXF\'s list</span>' : '');
+  }
+  function beacons(d) {                              // null: none measured — no layer
+    bcn = d;
+    if (!el) return;
+    bcnUi();
+    if (view) draw();
+  }
+  function bcnUi() {
+    const b = el.querySelector('[data-o=ncdxf]'), sel = el.querySelector('.map-bcn-sel');
+    if (!b) return;
+    b.hidden = !bcn;
+    sel.hidden = !bcn || !opt.ncdxf;
+    if (!bcn) return;
+    const keys = bcn.bands.map((x) => x.band).join();
+    if (sel.dataset.k !== keys) {
+      sel.dataset.k = keys;
+      sel.innerHTML = '<option value="">all beacons</option><option value="heard">heard only</option>' + bcn.bands.map((x) => `<option value="${esc(x.band)}">on ${esc(x.band)}</option>`).join('');
+    }
+    sel.value = opt.bcn || '';
+    if (sel.selectedIndex < 0) sel.value = '';
+  }
+
   function middle(g) {                               // the centre: the station, or the viewer's own place
     g.beginPath(); g.arc(view.cx, view.cy, 4, 0, 7);
     if (!over) { g.fillStyle = SkTheme.c('--ok'); g.fill(); return; }
@@ -786,6 +903,7 @@ const SkMap = (() => {
     g.save(); g.beginPath(); g.arc(view.cx, view.cy, view.rr, 0, Math.PI * 2); g.clip();
     const boxes = [];
     view.marks = [];
+    view.bcn = [];
     view.heat = null;
     view.voa = null;
     if (voaOn()) {                                   // VOACAP: alone, as the heat map
@@ -795,6 +913,7 @@ const SkMap = (() => {
       if (view.visitor) paintVisitor(g, view.visitor);
       g.restore();
       middle(g);
+      drawBeacons();
       const st = Voacap.status();
       foot(zoom, d ? `VOACAP ${band} ${String(hour).padStart(2, '0')} UTC: a CW signal's reliability from each DXCC · ${Voacap.label()} · SSN ${st.ssn} (${st.month}) · `
         : 'VOACAP: reading the prediction… · ');
@@ -806,10 +925,12 @@ const SkMap = (() => {
       if (view.visitor) paintVisitor(g, view.visitor);
       g.restore();
       middle(g);
+      drawBeacons();
       foot(zoom, `heat: ${(view.heat || []).length} DXCC — stations weighted by their SNR, log scale · `);
       return;
     }
     view.visitor = placeVisitor(g, view, boxes);    // its label keeps the spots' labels off
+    placeBeacons(view, boxes);
     if (over) over.under(g, view, boxes, opt.lines);
     // the spots of one DXCC share its point: fanned out about it, as many as it has room for
     const placed = spots.filter((s) => s.where);
@@ -842,11 +963,13 @@ const SkMap = (() => {
     view.counts = placeCounts(g, counts, view.marks, boxes, leaders, onMap, (view.rr / zoom) * ((R * Math.PI) / 180));
     view.drawn = dots.length;
     placeLabels(g, view.marks, boxes, leaders, false);
+    nameBeacons(g, view, boxes);
     drawCounts(g, view.counts);
     if (view.visitor) paintVisitor(g, view.visitor);
     if (over) over.draw(g);
     g.restore();
     middle(g);
+    drawBeacons();
     foot(zoom, '');
   }
   function foot(zoom, note) {
@@ -891,7 +1014,8 @@ const SkMap = (() => {
     const d = geo(view.c, q.lat, q.lon);
     const own = over && !view.heat ? over.hover(x, y) : '';
     const number = own ? null : countAt(view.counts, x, y);
-    const near = own || number ? null : (view.marks || []).find((m) => Math.hypot(m.x - x, m.y - y) < 8);
+    const bm = own || number ? null : bcnAt(x, y);
+    const near = own || number || bm ? null : (view.marks || []).find((m) => Math.hypot(m.x - x, m.y - y) < 8);
     const vd = (view.voa || []).reduce((b, h) => { const dd = Math.hypot(h.x - x, h.y - y); return dd < 24 && (!b || dd < b.dd) ? { h, dd } : b; }, null);
     const vName = vd && PFX ? (PFX[vd.h.p] || {}).name || '' : '';
     const hd = (view.heat || []).reduce((b, h) => { const dd = Math.hypot(h.x - x, h.y - y); return dd < 24 && (!b || dd < b.dd) ? { h, dd } : b; }, null);
@@ -902,7 +1026,7 @@ const SkMap = (() => {
       (vd ? `<span class="spot"><b>${esc(vd.h.p)}</b> ${esc(vName)} · REL <b>${vd.h.rel} %</b> · SNR <b>${vd.h.snr} dB</b> · MUF <b>${vd.h.muf} MHz</b> — click: its day</span>` : '') +
       (hd ? `<span class="spot"><b>${esc(hd.h.prefix || '')}</b> ${esc(hd.h.name || '')} · <b>${hd.h.n}</b> spot${hd.h.n === 1 ? '' : 's'} · mean SNR <b>${Math.round(hd.h.snr)} dB</b></span>` : '') +
       (near ? `<span class="spot" style="color:${bandColor(near.s.band)}"><b>${esc(near.s.call)}</b> ${fmtKhz(near.s.khz)} ${esc(near.s.mode)}${near.s.nocq || near.s.de ? " (not calling CQ)" : ""} ${esc(near.s.snr)} dB${near.s.where ? ` · ${esc(near.s.where.name)}` : ''}</span>${over ? over.more(near.s) : ''}${near.c && near.c.count ? countText(near.c.count) : ''}` : '') +
-      (number ? countText(number) : '') + own;
+      (bm ? bcnText(bm.m) : '') + (number ? countText(number) : '') + own;
   }
 
   // ---- mounting --------------------------------------------------------------------------
@@ -912,7 +1036,7 @@ const SkMap = (() => {
     el.innerHTML = `
       <div class="map-tl"></div>
       <div class="map-bar">
-        <button type="button" class="map-menu" aria-expanded="false" title="the map's layers: zoom, grayline, borders, DXCC, lines, dots, calls, SNR, heat, VOACAP"><svg
+        <button type="button" class="map-menu" aria-expanded="false" title="the map's layers: zoom, grayline, borders, DXCC, lines, dots, calls, SNR, the NCDXF beacons, heat, VOACAP"><svg
           viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M10 3l7 3.5-7 3.5-7-3.5zM3 10l7 3.5 7-3.5M3 13.5l7 3.5 7-3.5"
           fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>layers<span class="ml"></span></button>
         <span class="seg">
@@ -924,9 +1048,11 @@ const SkMap = (() => {
           <button type="button" data-o="dots" title="a dot at each spot — off, the lines alone (a contest's crowd)">dots</button>
           <button type="button" data-o="calls">calls</button>
           <button type="button" data-o="db" title="the spot's SNR in dB — behind its call, or alone without calls">SNR</button>
+          <button type="button" data-o="ncdxf" hidden title="the NCDXF / IARU beacons where they stand: a filled mast = heard in its last turn, an outline = within the hour, faint = not heard, in the colour of the band that carries it best; a ring = it sends now, on the ring's band — the schedule moves on every ten seconds. Click one for its history">NCDXF</button>
           <button type="button" data-o="heat" title="a heat map of the DXCCs: how many spots and how strong — the spots' layers and the grayline go off while it is on and come back after">heat</button>
           <button type="button" data-o="voacap" hidden title="the VOACAP prediction: how reliably a CW signal from each DXCC reaches this station on one band at one UTC hour (a median day of the month) — click a DXCC for its whole day; the spots' layers go off while it is on and come back after">VOACAP</button>
         </span>
+        <select class="map-bcn-sel" hidden aria-label="which beacons" title="the beacons shown: all of them, only those heard within the hour, or as one band has them"></select>
         <span class="mut" data-k="zoom"></span>
       </div>
       <div class="map-voa" hidden>
@@ -941,12 +1067,14 @@ const SkMap = (() => {
         <button type="button" data-k="size" data-v="b" title="a big station and antenna (10 dB over the medium one)">big</button></span>
         <span class="voa-scale" title="the reliability: the share of the month's days the signal reaches the SNR a CW signal needs"><span class="mut">REL</span> 8 % <i></i> 100 %</span>
       </div>
-      <div class="map-canvas"><canvas></canvas><div class="map-read" hidden></div></div>
+      <div class="map-canvas"><canvas></canvas><canvas class="map-bcn" aria-hidden="true"></canvas><div class="map-read" hidden></div></div>
       <div class="map-foot"><span class="map-count mut"><span class="mc-n"></span><span class="mc-rest"></span></span><span class="mut">wheel over the circle: zoom · auto: 2,000 km or out to the farthest spot</span></div>`;
     const buttons = () => {
       for (const k of [...LAYERS, ...OVER]) el.querySelector(`[data-o=${k}]`).classList.toggle('on', !!opt[k]);
+      bcnUi();
     };
     buttons();
+    el.querySelector('.map-bcn-sel').addEventListener('change', (e) => { opt.bcn = e.target.value; save(); draw(); });
     const bar = el.querySelector('.map-bar'), menu = el.querySelector('.map-menu');
     menu.addEventListener('click', () => menuOpen(!bar.classList.contains('open')));
     document.addEventListener('click', (e) => { if (bar.classList.contains('open') && !bar.contains(e.target)) menuOpen(false); });
@@ -1009,6 +1137,8 @@ const SkMap = (() => {
     cv.addEventListener('click', (e) => {
       const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
       if (over && view && !view.heat && over.click(x, y)) return;
+      const bm = bcnAt(x, y);
+      if (bm) { window.dispatchEvent(new CustomEvent('skmap-beacon', { detail: { call: bm.m.b.call, band: bm.m.k } })); return; }
       const near = (view && view.marks || []).find((m) => Math.hypot(m.x - x, m.y - y) < 8);
       if (near) window.dispatchEvent(new CustomEvent('skmap-spot', { detail: near.s.call }));
       // on the VOACAP layer: the nearest DXCC's day
@@ -1063,7 +1193,7 @@ const SkMap = (() => {
     opt.zoom = d ? Math.min(20000, Math.max(800, (opt.zoom || autoZoom()) * (d > 0 ? 1.4 : 1 / 1.4))) : 0;
     save(); draw();
   }
-  return { mount, update, redraw: () => draw(), zoom, zoomKm: () => opt.zoom, setZoom: (km) => { opt.zoom = km; }, compact, locate, place, gridOf, geo, locToLL, llToLoc, bandColor, heatColor, center: centerLL,
+  return { beacons, beaconsOn: () => !!el && opt.ncdxf && !opt.heat && !voaOn(), mount, update, redraw: () => draw(), zoom, zoomKm: () => opt.zoom, setZoom: (km) => { opt.zoom = km; }, compact, locate, place, gridOf, geo, locToLL, llToLoc, bandColor, heatColor, center: centerLL,
            crowd, placeCounts, drawCounts, countAt, countText, someText: SOME,
            site: (loc, call) => centerFor(loc, call).ll, subsolar, sunAlt };
 })();

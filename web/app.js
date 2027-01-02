@@ -696,7 +696,7 @@ on('#whatis-close', 'click', () => {
 let hashTuned = false;
 function tuneFromHash() {
   hashTuned = true;
-  const m = /^#listen=(\d{5,9})(?:&mode=([A-Za-z0-9]{2,4}))?$/.exec(location.hash);
+  const m = /^#listen=(\d{5,9})(?:&mode=([A-Za-z0-9]{2,5}))?$/.exec(location.hash);
   if (!m) return;
   history.replaceState(null, '', location.pathname + location.search);
   setTimeout(() => linkTune(Number(m[1]), (m[2] || 'CW').toUpperCase()), 0);
@@ -6884,7 +6884,8 @@ function propChart(d) {
     '<p class="pc-key mut"><span><i class="pk-dot"></i> an opening</span> <span><i class="pk-dot part"></i> partial</span> <span><i class="pk-dot cont"></i> a contest</span> <span><i class="pk-line"></i> the trend (mean of 7)</span></p>' +
     '<p class="pc-how mut">The index: each mode the band decodes is ranked against its own last 30 openings — the stations heard, their SNR, ' +
     'the distance, the countries and the share of minutes with a spot — and the modes are averaged into the band\'s score, each by the stations ' +
-    'it usually hears there (one or two hardly count, from about a hundred alike: its weight in the table); that score is then placed among ' +
+    'it usually hears there (one or two hardly count, from about a hundred alike: its weight in the table). The NCDXF beacons take part as one more mode: always there with the ' +
+    'same power, whether anybody calls or not, so each one heard weighs as ten stations, and each is ranked against its own past. That score is then placed among ' +
     'the scores of all bands in the 30 days before it. 0 worse than all of them, 100 better than all: the five zones are fifths, ' +
     `<i>poor</i> the worst fifth of the openings, <i>excellent</i> the best${vs.length && hi - lo < 100 ? ` (the scale fits the openings shown, ${lo}–${hi})` : ''}.</p>`;
 }
@@ -6904,14 +6905,14 @@ function propTable(d) {
   const part = (k) => (!counted.includes(k) ? '–' : `${Math.round((100 * (sw > 0 ? lm[k].w || 0 : 1)) / (sw > 0 ? sw : counted.length))} %`);
   const rows = modes.map((k) => {
     const m = last && last.modes ? last.modes[k] : null, u = ty[k], n = now[k];
-    return `<tr><td class="l"><b>${k}</b></td><td>${m && m.idx != null ? `<span class="pc-n c${catOf(m.idx)}">${Math.round(m.idx)}</span>` : '–'}</td>` +
+    return `<tr><td class="l"${k === 'NCDXF' ? ' title="the NCDXF beacons: each ranked against its own last 30 openings here, the middle one of these ranks is the index. Calls: the beacons heard in four turns or more; SNR and km: theirs; active: the share of all their turns that were heard"' : ''}><b>${k}</b></td><td>${m && m.idx != null ? `<span class="pc-n c${catOf(m.idx)}">${Math.round(m.idx)}</span>` : '–'}</td>` +
       `<td class="mut">${part(k)}</td>` +
       `<td>${f(m && m.calls)} <small class="mut">${u ? f(u.calls) : ''}</small></td>` +
       `<td>${f(m && m.snr, 1)} <small class="mut">${u ? f(u.snr, 1) : ''}</small></td>` +
       `<td>${f(m && m.km)} <small class="mut">${u ? f(u.km) : ''}</small></td>` +
-      `<td>${f(m && m.dxcc)} <small class="mut">${u ? f(u.dxcc) : ''}</small></td>` +
+      `<td>${k === 'NCDXF' ? '–' : `${f(m && m.dxcc)} <small class="mut">${u ? f(u.dxcc) : ''}</small>`}</td>` +
       `<td>${pctA(m)} <small class="mut">${u && u.act != null ? `${Math.round(u.act * 100)} %` : ''}</small></td>` +
-      `<td class="mut">${n ? `${fmt(n.calls)} calls` : '–'}</td></tr>`;
+      `<td class="mut">${n ? `${fmt(n.calls)} ${k === 'NCDXF' ? 'beacons' : 'calls'}` : '–'}</td></tr>`;
   }).join('');
   return `<h4 class="pc-h4">The last opening${last ? `, closed ${propDay(last.t)} ${propHm(last.t)} UTC` : ''} <small class="mut">— in grey the usual (the median of its last full openings)</small></h4>` +
     '<div class="tbl"><table class="pc-tab"><tr><th class="l">mode</th><th title="its ranks against its own last 30 openings, placed among the same mode\'s on all bands in 30 days: 0–100, the colours fifths">index</th>' +

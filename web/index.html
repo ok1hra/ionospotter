@@ -50,6 +50,7 @@
 <script src="neteq/iqplayer.js" defer></script>
 <script src="waterfall.js" defer></script>
 <script src="time-palette.js" defer></script>
+<script src="ncdxf-palette.js" defer></script>
 <script src="time-dial.js" defer></script>
 <script src="timesig.js" defer></script>
 <script src="tour.js" defer></script>
@@ -319,7 +320,8 @@
     <!-- the NCDXF beacons (ncdxf.js, /api/ncdxf; ncdxf.c): while a band holds one of their frequencies -->
     <div class="chart-card" id="card-ncdxf" hidden>
       <div class="chart-h"><h2>NCDXF beacons <span class="mut">how strong the world's beacons are here</span></h2>
-        <span class="chart-tools"><span class="seg" id="ncdxf-band" role="group" aria-label="the beacons' band"></span></span></div>
+        <span class="chart-tools"><span class="seg" id="ncdxf-band" role="group" aria-label="the beacons' band"></span>
+          <button type="button" class="small" id="ncdxf-watch" title="the waterfall on the band's beacon frequency, with the palette that shows the detector at work">watch the detector</button></span></div>
       <p class="sub mut" id="ncdxf-sub"></p>
       <div class="legend" id="legend-ncdxf"></div>
       <div class="chart" id="chart-ncdxf"></div>
@@ -331,6 +333,10 @@
           <p class="sub mut" id="ncdxf-one-sub"></p>
           <div class="legend" id="legend-ncdxf-one"></div>
           <div class="chart" id="chart-ncdxf-one"></div>
+          <div id="ncdxf-pw" hidden>
+            <p class="sub mut" id="ncdxf-pw-sub"></p>
+            <div class="chart" id="chart-ncdxf-pw"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -472,6 +478,7 @@
       <button type="button" class="wf-auto wf-jtty" id="wf-jtty" hidden title="the JTTY palette: what IonoSpotter decodes on this band's JTTY dial (WSJT-X 3.3's receiver), its messages growing as they arrive (the dial's window in the left half, the palette in the right)">JTTY</button>
       <button type="button" class="wf-auto wf-ohf" id="wf-ohf" hidden title="the OHF palette: open-hf-2800's bursts and frames on this band's OHF dial — decoded in this browser (HERE) or by IonoSpotter (STATION); what was sent only for the manager, the rest see its kind and size (the dial's window in the left half, the palette in the right)">OHF</button>
       <button type="button" class="wf-auto wf-timep" id="wf-timep" hidden title="the TIME palette: how a long-wave time signal is read — MSF, DCF77, ALS162, PCSK225: the newest second, the minute bit by bit, the fields they make (the carrier in the left half, the palette in the right)">TIME</button>
+      <button type="button" class="wf-auto wf-ncdxfp" id="wf-ncdxfp" hidden title="the NCDXF palette: the beacons' detector at work on 14100, 18110, 21150, 24930 or 28200 kHz — the beacon whose turn it is, where and how strong it was found, which of its four powers got through (the frequency in the left half, the palette in the right)">NCDXF</button>
       </span></span>
       <span class="wf-grp wf-phase-ctl" data-grp="ant" id="wf-phase-ctl" hidden><span class="wf-grp-l">Antennas</span><span class="wf-grp-c">
         <button type="button" class="wf-auto wf-phase" id="wf-phase" title="phasing: this band from both antennas (IN1 + IN2), combined — a click opens the phasing panel">Φ</button>
@@ -1151,7 +1158,10 @@
             <small class="note-s">How strong eighteen beacons around the world arrive here: Statistics → NCDXF beacons. The
               beacons of NCDXF and the IARU take turns on 14100, 18110, 21150, 24930 and 28200 kHz, ten seconds each every three
               minutes, and a band that holds one of these frequencies is measured there by itself. Nothing is spotted or sent.
-              Costs about 1 % of a CPU core a band. Once a day NCDXF's list of the beacons off the air is fetched from ncdxf.org.</small>
+              Costs about 1 % of a CPU core a band. All of it works without the internet.</small>
+            <label class="check"><input type="checkbox" name="ncdxf.list" data-default="false"> fetch NCDXF's list of the beacons off the air</label>
+            <small class="note-s">Writes <i>off</i> beside the beacons that do not transmit: once a day from ncdxf.org. Nothing else goes by it — without
+              it such a beacon is simply not heard.</small>
           </fieldset>
         </div>
       </div>

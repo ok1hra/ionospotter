@@ -278,13 +278,65 @@ static void module(void) {
   printf("4X6TU %s, OH2B %s\n", x, v);
   CHECK(!strcmp(x, "hhhhh.--.."), "4X6TU %s", x);
   CHECK(strlen(v) == 10 && !strchr(v, 'h'), "OH2B %s", v);
-  CHECK(strstr(js, "{\"call\":\"VR2B\",\"place\":\"Hong Kong\",\"cont\":\"AS\",\"at\":90,\"off\":true") && strstr(js, "{\"call\":\"OH2B\",\"place\":\"Lohja, Finland\",\"cont\":\"EU\",\"at\":140,\"off\":false,\"km\":1300"),
+  CHECK(strstr(js, "{\"call\":\"VR2B\",\"place\":\"Hong Kong\",\"cont\":\"AS\",\"off\":true,\"km\":8900,\"az\":67,\"at\":90,") &&
+        strstr(js, "{\"call\":\"OH2B\",\"place\":\"Lohja, Finland\",\"cont\":\"EU\",\"off\":false,\"km\":1300,\"az\":29,\"at\":140,"),
         "the beacons' own: %.300s", js);
   CHECK(strstr(js, "\"one\":{\"call\":\"4X6TU\",\"bands\":{\"17m\":{\"st\":\"hhhhh.--..\"") && strstr(js, "\"lvl\":[-"), "one beacon, every band");
   CHECK(strstr(js, "\"bands\":[{\"band\":\"17m\",\"khz\":18110,\"on\":\"17m\""), "the bands");
+  /* its four powers: 100 W about +2 on A and −3 on B, together +3, each other 10 dB under the one before */
+  double w0[4] = { NAN, NAN, NAN, NAN };
+  const char *wp = strstr(js, "\"watts\":[");
+  for (guint q = 0; wp && q < 4; q++) {
+    wp = strstr(wp, "{\"snr\":[");
+    if (wp) { wp += 8; w0[q] = g_ascii_strtod(wp, NULL); }
+  }
+  printf("4X6TU's powers in the first cycle %.1f %.1f %.1f %.1f\n", w0[0], w0[1], w0[2], w0[3]);
+  CHECK(fabs(w0[0] - 3.2) < 1.5 && fabs(w0[1] + 6.8) < 1.5 && fabs(w0[2] + 16.8) < 3, "the four powers: %.1f %.1f %.1f", w0[0], w0[1], w0[2]);
   g_free(x);
   g_free(v);
   g_free(js);
+  /* every band at once: here there is one, so it is its best */
+  js = skim_hd_ncdxf_json(h, "all", "4X6TU", t0, 180, 10);
+  x = st_of(js, "4X6TU");
+  CHECK(!strcmp(x, "hhhhh.--..") && strstr(js, "\"band\":\"all\"") && strstr(js, "\"best\":\"11111.....\",\"on\":\"22222.00..\"") == NULL && strstr(js, "\"best\":\"11111.....\",\"on\":\"2222200000\""), "all: %s %.400s", x, strstr(js, "4X6TU"));
+  g_free(x);
+  g_free(js);
+  /* an opening's worth: for the band's conditions */
+  SkimHdNcdxfOpening e;
+  CHECK(!skim_hd_ncdxf_opening(h, 0, t0, t0 + 1440, &e) && skim_hd_ncdxf_opening(h, 1, t0, t0 + 1440, &e), "an opening");
+  printf("the opening: %u cycles, 4X6TU %u of %u, %.1f dB, strength %.1f, %.0f km\n", e.cycles, e.b[12].heard, e.b[12].n, e.b[12].snr, e.b[12].strength, e.b[12].km);
+  CHECK(e.cycles == 8 && e.b[12].n == 7 && e.b[12].heard == 5 && fabs(e.b[12].snr - 3.2) < 1.5 &&
+        fabs(e.b[12].strength - (e.b[12].snr + 25) * 5 / 7) < 0.01 && e.b[13].heard == 0 && e.b[13].strength == 0 && e.b[13].n >= 6, "its numbers");
+  /* what the detector saw last, and why */
+  js = skim_hd_ncdxf_now_json(h, "17m", -1, now * G_USEC_PER_SEC);
+  CHECK(strstr(js, "\"beacons\":[{\"call\":\"4U1UN\"") && strstr(js, "\"last\":{\"utc\":") && strstr(js, "\"trace\":{\"from_ms\":-200,\"step_ms\":27,\"v\":[") &&
+        strstr(js, "\"keys\":[") && strstr(js, "\"by_hz\":{\"from\":") && strstr(js, "\"marks\":[[0,"), "the detector's view: %.600s", js);
+  const char *seq = strstr(js, "\"seq\":");
+  const gint64 sq = seq ? g_ascii_strtoll(seq + 6, NULL, 10) : -1;
+  g_free(js);
+  js = skim_hd_ncdxf_now_json(h, "17m", sq, now * G_USEC_PER_SEC);
+  CHECK(sq > 0 && !strstr(js, "\"last\"") && !strstr(js, "\"beacons\""), "nothing new: %s", js);
+  g_free(js);
+  /* somebody watches: the slot running, while it runs */
+  w[12].amp[0] = skim_ncdxf_synth_amp(2, SIG, RATE);
+  const gint64 t4 = t0 + 1440 + skim_ncdxf_slot_s(1, 12);
+  air(h, w, t4 - 15, 20, TRUE);                  /* five seconds into 4X6TU's turn */
+  js = skim_hd_ncdxf_now_json(h, "17m", sq, (t4 + 5) * G_USEC_PER_SEC);
+  const char *lv = strstr(js, "\"live\":{");
+  CHECK(lv && strstr(lv, "\"call\":\"4X6TU\",\"known\":true") && strstr(lv, "\"v\":["), "live: %.600s", js);
+  if (lv) {                                      /* the 100-W dash stands over the rest */
+    double top = -99;
+    guint n = 0;
+    for (const char *c = strstr(lv, "\"v\":[") + 5; *c && *c != ']'; c = strpbrk(c, ",]")) {
+      if (*c == ',') { c++; }
+      top = MAX(top, g_ascii_strtod(c, NULL));
+      n++;
+    }
+    printf("live: %u points, the top %+.0f dB over the noise of a dot\n", n, top);
+    CHECK(n > 150 && n < 200 && top > 18 && top < 30, "live: %u points, top %.1f", n, top);
+  }
+  g_free(js);
+  w[12].amp[0] = 0;
   skim_hd_ncdxf_free(h);
 
   /* a restart, our clock corrected by other 0.7 ppm: heard at once, far weaker */
@@ -303,7 +355,7 @@ static void module(void) {
   js = skim_hd_ncdxf_json(h, "17m", NULL, t0, 180, 12);
   x = st_of(js, "4X6TU");
   CHECK(!strcmp(x, "hhhhh.--.hhh"), "over the restart: %s", x);
-  CHECK(strstr(js, "\"off_at\":\"2026-12-16\""), "the list kept over a restart");
+  CHECK(strstr(js, "\"off_at\":\"\"") && !strstr(js, "\"off\":true"), "without the list nothing is off");
   g_free(x);
   g_free(js);
   js = skim_hd_ncdxf_json(h, NULL, "nobody", t0, 3600, 1);         /* more cycles than one a bucket */

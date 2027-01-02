@@ -13,7 +13,8 @@ the manual's "The bands" (*cond.*) and README's Highlights; the code is
 
 Every spot `spot_log_add` sees (`skim_hd_prop_spot`; `docs/SPOTS.md` "One
 path for every spot") on its band and mode — CW, RTTY, FT8, FT4, JS8, WSPR,
-JTTY, OHF (`SKIM_PROP_MODE`) — through one **opening** of the band:
+JTTY, OHF (`SKIM_PROP_MODE`), and the NCDXF beacons beside them ("The
+beacons count too" below) — through one **opening** of the band:
 
 - **A day band** (centre ≥ 13 MHz: 20 m and up) closes an hour after
   sunset, **a night band** (160–30 m — 30 m is one) an hour after sunrise,
@@ -61,6 +62,35 @@ line's score from its modes — so the 30 days the fifths look back over
 never mix plain and weighted means. `/api/prop` modes carry `w`, the
 palette's table a *weight* column (its part of the band's score). Gate
 `prop`: JS8 of 1–3 stations against CW weighs 0.05.
+
+## The beacons count too (2027-01-02, Dan)
+
+Dan: "do conditions, jako další hodnotu podílející se na rozhodování". On a band
+that holds a beacon frequency the NCDXF beacons (`docs/NCDXF.md`) are one more
+mode, `NCDXF`. They tell what spots cannot: the same eighteen transmitters
+at the same power every three minutes, whether anybody calls or not.
+
+- **Each beacon against its own past.** Its strength in an opening (the mean
+  over its turns, one not heard counting as nothing;
+  `skim_hd_ncdxf_opening`) is ranked against its own in the band's last 30
+  full openings, from 5 on. Ranking the number heard would say little: that it
+  was ZL6B and not OH2B matters.
+- **The index is the weighted median** of these ranks (`bcn_idx`), each weighing
+  n / (n + 20) by the turns it is usually heard in. The median and not the mean: a
+  beacon that broke down looks exactly like a closed path. NCDXF's list would
+  tell them apart, but nothing may hang on a download. Gate `prop`: a good day
+  73, the same day with the strongest beacon off the air 63, a poor day 21.
+- **Its weight in the band**: a beacon usually heard (in 4 turns or more) weighs
+  as ten stations (`BEACON_X`), then n / (n + 20) as any mode: two weigh as 20
+  stations, half; ten as 100.
+- **A contest** changes nothing for them, and the band's calls and spots do not
+  have them in.
+- Kept as a line of `prop-hist.tsv` with one column more, `heard:strength` of each of
+  the eighteen (`-` = not measured). The minutes counted are the turns measured. An
+  older version reads the file and leaves the column out.
+
+Until five openings with beacons are known they say nothing and the band's score
+is the spots' alone.
 
 ## The categories are fifths (2026-12-22, Dan)
 

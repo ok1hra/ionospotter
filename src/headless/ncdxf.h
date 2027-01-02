@@ -27,7 +27,7 @@ typedef struct {
   double        clock_ppm;              /* what the receivers are tuned with      */
   const double *path_us;                /* per receiver: from the antenna's socket
                                          * to t_end_us (skim_timesig_path_us)     */
-  const char   *status_url;             /* NCDXF's list; NULL = not fetched       */
+  const char   *status_url;             /* NCDXF's list; NULL = not fetched, and none shown: it only writes "off" */
 } SkimHdNcdxfConfig;
 
 typedef struct _SkimHdNcdxf SkimHdNcdxf;
@@ -57,6 +57,29 @@ char    *skim_hd_ncdxf_status_json(SkimHdNcdxf *h);
  * the first), and the beacon `call` (NULL = none) on every band. */
 #define SKIM_NCDXF_MAX_BUCKETS 2000u
 char    *skim_hd_ncdxf_json(SkimHdNcdxf *h, const char *band, const char *call, gint64 t0, guint step_s, guint n);
+
+/* … with band "all": each beacon on the band that carried it best in each bucket
+ * ("best" its number), "on" the bands it was heard on (a base-32 digit of bits). */
+
+/* GET /api/ncdxf?now=1 and ?scope=20m: the schedule's clock, the bands, each beacon's
+ * last turn on each of them (the map); with a band what its detector sees — the slot
+ * running, as far as it has come, and the last one measured and why it was decided so
+ * (the waterfall's palette). since: the "seq" of the answer before; with nothing new
+ * since then, only the slot running. */
+char    *skim_hd_ncdxf_now_json(SkimHdNcdxf *h, const char *band, gint64 since, gint64 now_us);
+
+/* The beacons over an opening of receiver b's band, [t0, t1) unix s, for the band's
+ * conditions (prop.h). FALSE: nothing of it was measured. */
+typedef struct {
+  guint cycles;                         /* three minutes each                       */
+  struct {
+    guint    n, heard;                  /* turns measured, turns heard              */
+    double   snr;                       /* the mean of the heard, dB in 2500 Hz; NAN */
+    double   strength;                  /* dB over −25, a turn not heard as 0, over all turns */
+    double   km;                        /* NAN: no locator                          */
+  } b[SKIM_NCDXF_N];
+} SkimHdNcdxfOpening;
+gboolean skim_hd_ncdxf_opening(SkimHdNcdxf *h, guint b, gint64 t0, gint64 t1, SkimHdNcdxfOpening *out);
 
 /* A receiver's frequency k inside what its rate keeps clean? */
 gboolean skim_ncdxf_covers(double centre, double rate, guint k);

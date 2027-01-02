@@ -7334,14 +7334,24 @@ static char *web_prop(GHashTable *q, SkimHdWebWho who, guint *st, const char **t
   return j;
 }
 
-/* GET /api/ncdxf?t0=<unix s>&step=<s>&n=<buckets>[&band=20m][&call=OH2B]
+/* The beacons over an opening of a band, for its conditions (prop.h). */
+static gboolean prop_beacons(guint band, gint64 t0, gint64 t1, SkimHdNcdxfOpening *out, gpointer user) {
+  return skim_hd_ncdxf_opening(((Hd *)user)->ncdxf, band, t0, t1, out);
+}
+
+/* GET /api/ncdxf?t0=<unix s>&step=<s>&n=<buckets>[&band=20m|all][&call=OH2B]
  * (ncdxf.h): the beacons of a band over those buckets — stats.json's, so the
- * charts stand over one another —, and one beacon on every band. What was
+ * charts stand over one another —, and one beacon on every band; ?now=1 the
+ * beacons as they are (the map), ?scope=20m[&since=<seq>] what the detector sees. What was
  * heard on the air; of the station's place the distances in hundreds of km. */
 static char *web_ncdxf(GHashTable *q, SkimHdWebWho who, guint *st, const char **type, gpointer user) {
   (void)who; (void)st; (void)type;
   Hd *h = user;
   if (!h->ncdxf) { return skim_hd_ncdxf_json(NULL, NULL, NULL, 0, 0, 0); }
+  const char *scope = q ? g_hash_table_lookup(q, "scope") : NULL, *since = q ? g_hash_table_lookup(q, "since") : NULL;
+  if (scope || (q && g_hash_table_lookup(q, "now"))) {
+    return skim_hd_ncdxf_now_json(h->ncdxf, scope, since ? g_ascii_strtoll(since, NULL, 10) : -1, g_get_real_time());
+  }
   const char *t = q ? g_hash_table_lookup(q, "t0") : NULL, *s = q ? g_hash_table_lookup(q, "step") : NULL;
   const char *n = q ? g_hash_table_lookup(q, "n") : NULL, *band = q ? g_hash_table_lookup(q, "band") : NULL;
   const char *call = q ? g_hash_table_lookup(q, "call") : NULL;
@@ -9786,10 +9796,11 @@ int main(int argc, char **argv) {
     }
     char *ndir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
     const char *url = g_getenv("SKIM_NCDXF_URL");      /* a gate's stand-in; the test signal asks nobody else */
-    if (!url && c->source != SKIM_HD_SOURCE_MOCK) { url = SKIM_NCDXF_STATUS_URL; }
+    if (!c->ncdxf_list) { url = NULL; } else if (!url && c->source != SKIM_HD_SOURCE_MOCK) { url = SKIM_NCDXF_STATUS_URL; }
     SkimHdNcdxfConfig nc = { .dir = ndir, .clock_ppm = c->host_ppm[0], .path_us = path, .status_url = url };
     nc.have_pos = map_centre(c->locator, FALSE, &nc.lat, &nc.lon);
     h->ncdxf = skim_hd_ncdxf_new(&nc, h->nb, names, centres, rates);
+    skim_hd_prop_set_beacons(h->prop, h->ncdxf ? prop_beacons : NULL, h);   /* one value more of the bands' conditions */
     g_free(ndir);
     GString *on = g_string_new(NULL);
     for (guint i = 0; i < h->nb; i++) {
@@ -10127,6 +10138,7 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->ohf, skim_hd_ohf_free);
   g_clear_pointer(&h->ntpd, skim_hd_ntpd_free);        /* it reads their clock */
   g_clear_pointer(&h->timesig, skim_hd_timesig_free);  /* writes its last minutes */
+  skim_hd_prop_set_beacons(h->prop, NULL, NULL);
   g_clear_pointer(&h->ncdxf, skim_hd_ncdxf_free);      /* … and its last cycle */
   g_clear_pointer(&h->inbox, skim_hd_inbox_free);     /* after JS8 and OHF: they hand it messages */
   g_clear_pointer(&h->inbox_why, g_free);

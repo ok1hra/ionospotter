@@ -245,6 +245,14 @@ when it closes, unless its speaker took it over. It takes the height down to the
 goes with the picture (the page's own picture rolls up over it), unless it
 was moved.
 
+**NCDXF** (`web/ncdxf-palette.js`, NCDXF.md "The palette") is TIME's sister: a
+palette of a fixed frequency with a speaker and no decoder in the browser. Its
+dials are the five beacon frequencies ± 500 Hz, its button is there while a
+band holds one. What the two have in common goes through `spal()` (the one
+open), `tp()` (its frequency is what is tuned) and their `title`, `away` and
+`sound()`. A frequency measured is marked on every waterfall that has it
+(`ncdxfHere`, ± 100 Hz).
+
 ### The extractor's calls in the palettes
 
 `web/spotcalls.js` (`SkCalls`; 0.14.0, 2026-12-08, Dan: "dekodéry CW, RTTY

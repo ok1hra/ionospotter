@@ -31,9 +31,9 @@ LF=138000 time,rate=192
 160m=1840000 cw:v2,wspr
 80m=3530000 cw:v2,rtty
 40m=7045500 cw:v2,rtty,ft8,js8,wspr
-30m=10120000 cw:v2,wspr
+30m=10120000 cw:v2,wspr,off
 20m=14045500 cw:v2,rtty,ft8,ft4,js8,jtty,ohf,wspr
-17m=18090000 cw:v2,off
+17m=18090000 cw:v2,wspr
 15m=21045000 cw:v2,rtty
 10m=28045000 cw:v2
 [feed]

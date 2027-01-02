@@ -266,7 +266,7 @@ static void checks(void) {
     { "GET", "/stats.json?hours=24", FALSE, TRUE }, { "GET", "/api/phase_hist?digi=1&hours=24", FALSE, TRUE },
     { "GET", "/api/prop?band=20m&days=60", FALSE, TRUE }, { "GET", "/api/voacap", FALSE, TRUE },
     { "GET", "/api/time?hours=24&ref=dcf77p", FALSE, TRUE }, { "POST", "/api/time", FALSE, FALSE },
-    { "GET", "/api/ncdxf?t0=1797577200&step=720&n=120&band=20m", FALSE, TRUE }, { "POST", "/api/ncdxf", FALSE, FALSE },
+    { "GET", "/api/ncdxf?t0=1797577200&step=720&n=120&band=20m", FALSE, TRUE }, { "GET", "/api/ncdxf?scope=20m&since=41", FALSE, TRUE }, { "POST", "/api/ncdxf", FALSE, FALSE },
     { "GET", "/api/visitors?all=1", FALSE, FALSE }, { "GET", "/api/inbox", FALSE, FALSE }, { "GET", "/x.json", FALSE, FALSE },
     { "POST", "/stats.json", FALSE, FALSE }, { "POST", "/api/visitor", FALSE, FALSE }, { "GET", "/../etc/passwd", FALSE, FALSE },
     { "GET", "//evil/app.js", FALSE, FALSE }, { "GET", "/ws/fastrx", TRUE, FALSE }, { "GET", "/ws/waterfall", FALSE, FALSE },

@@ -435,7 +435,8 @@ const OhfPal = (() => {
     const was = open;
     if (typeof SkCalls !== 'undefined' && !!v !== was) SkCalls.want(!!v);
     for (const P of [typeof Ft8Pal !== 'undefined' ? Ft8Pal : null, typeof Js8Pal !== 'undefined' ? Js8Pal : null,
-      typeof WsprPal !== 'undefined' ? WsprPal : null, typeof JttyPal !== 'undefined' ? JttyPal : null]) {
+      typeof WsprPal !== 'undefined' ? WsprPal : null, typeof JttyPal !== 'undefined' ? JttyPal : null,
+      typeof TimePal !== 'undefined' ? TimePal : null, typeof NcdxfPal !== 'undefined' ? NcdxfPal : null]) {
       if (v && !was && P && P.isOpen()) P.close();
     }
     open = !!v;

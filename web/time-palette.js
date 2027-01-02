@@ -573,7 +573,7 @@ const TimePal = (() => {
     if (!v && w0 && !before && hearing()) w0.timeListen(dial.hz, false);   // what its speaker began ends with it
     if (v && !was) {                                 // one digital palette at a time
       for (const P of [typeof Ft8Pal !== 'undefined' ? Ft8Pal : null, typeof Js8Pal !== 'undefined' ? Js8Pal : null, typeof WsprPal !== 'undefined' ? WsprPal : null,
-        typeof JttyPal !== 'undefined' ? JttyPal : null, typeof OhfPal !== 'undefined' ? OhfPal : null]) if (P && P.isOpen()) P.close();
+        typeof JttyPal !== 'undefined' ? JttyPal : null, typeof OhfPal !== 'undefined' ? OhfPal : null, typeof NcdxfPal !== 'undefined' ? NcdxfPal : null]) if (P && P.isOpen()) P.close();
     }
     open = !!v;
     if (open && !el) build();
@@ -608,6 +608,7 @@ const TimePal = (() => {
   }
 
   return {
+    title: 'TIME', away: 'time signal',
     isOpen: () => open,
     available: () => dials().length > 0,
     has: (key) => LIST.some((s) => s.key === key),
