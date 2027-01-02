@@ -294,6 +294,7 @@ static void module(void) {
   g_free(kp);
   memset(&s, 0, sizeof s);
   w[12].ppm = -4.5;
+  w[6].ppm = -2.4;                               /* (both: it is our clock) */
   w[12].amp[0] = skim_ncdxf_synth_amp(-13, SIG, RATE);
   h = start(dir, NULL, 1.7);
   skim_hd_ncdxf_set_hit_cb(h, on_hit, &s);
@@ -329,9 +330,36 @@ static void module(void) {
   g_free(dir);
 }
 
+/* Our own crystal went 0.8 ppm in five days: one beacon found again tells where
+ * the other is, too weak to be found by itself. */
+static void moved(void) {
+  char *dir = skim_test_tmpdir("skimmer-ncdxf-XXXXXX", NULL), *kp = g_build_filename(dir, "ncdxf-known.tsv", NULL), *t = NULL;
+  const gint64 now = g_get_real_time() / G_USEC_PER_SEC, t0 = (now / 3600 - 1) * 3600;
+  char *known = g_strdup_printf("lag_ms\t3.0\n4X6TU\t-5.200\t%" G_GINT64_FORMAT "\t9\t0.000\nRR9O\t-1.700\t%" G_GINT64_FORMAT "\t9\t0.000\n", t0 - 5 * 86400, t0 - 5 * 86400);
+  g_file_set_contents(kp, known, -1, NULL);
+  g_free(known);
+  SkimNcdxfSynth w[SKIM_NCDXF_N] = { 0 };
+  const double ka = skim_ncdxf_km(LAT, LON, SKIM_NCDXF_BEACON[12].lat, SKIM_NCDXF_BEACON[12].lon), kb = skim_ncdxf_km(LAT, LON, SKIM_NCDXF_BEACON[7].lat, SKIM_NCDXF_BEACON[7].lon);
+  w[12] = (SkimNcdxfSynth){ .amp = { skim_ncdxf_synth_amp(2, SIG, RATE) }, .ppm = -6.0, .late = ka * 1.04 / 299792 };
+  w[7] = (SkimNcdxfSynth){ .ppm = -2.5, .late = kb * 1.04 / 299792 };
+  Seen s = { 0 };
+  SkimHdNcdxf *h = start(dir, NULL, 0);
+  skim_hd_ncdxf_set_hit_cb(h, on_hit, &s);
+  air(h, w, t0, 540, FALSE);
+  skim_hd_ncdxf_tick(h, (t0 + 560) * G_USEC_PER_SEC);
+  CHECK(g_file_get_contents(kp, &t, NULL, NULL) && (strstr(t, "RR9O\t-2.4") || strstr(t, "RR9O\t-2.5")), "RR9O, unheard, moved with our crystal: %s", t);
+  g_free(t);
+  w[7].amp[0] = skim_ncdxf_synth_amp(-16, SIG, RATE);
+  air(h, w, t0 + 540, 720, FALSE);
+  CHECK(s.n[12][SKIM_NCDXF_HEARD] >= 5 && s.n[7][SKIM_NCDXF_HEARD] >= 3, "our crystal moved: 4X6TU heard %u times of 7, RR9O %u of 4", s.n[12][3], s.n[7][3]);
+  skim_hd_ncdxf_free(h);
+  g_free(kp);
+  g_free(dir);
+}
+
 int main(int argc, char **argv) {
   if (argc < 2 || !strcmp(argv[1], "detector")) { detector(); }
-  if (argc < 2 || !strcmp(argv[1], "module")) { module(); }
+  if (argc < 2 || !strcmp(argv[1], "module")) { module(); moved(); }
   printf(bad ? "%u FAILED\n" : "ok\n", bad);
   return bad ? 1 : 0;
 }

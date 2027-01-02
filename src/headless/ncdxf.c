@@ -49,7 +49,7 @@
 #define WIDE_PPM  8.0                   /* no transmitter known yet: our own clock may be off as well */
 #define WIDE2_PPM 5.0                   /* … once some are: around where they are   */
 #define WIDE_DT_S 0.25                  /* how late our slots come is not known     */
-#define NEAR_HZ   1.0                   /* a known one: ± this …                    */
+#define NEAR_HZ   2.5                   /* a known one: ± this (the way itself moves it) … */
 #define NEAR_PPM  0.10                  /* … and this, more with every hour unheard */
 #define NEAR_HOUR 0.02
 #define NEAR_MAX  0.60
@@ -70,6 +70,8 @@
 #define AGAIN_HZ  0.8
 #define AGAIN_DT  0.020
 #define AFRESH_S  (12 * 3600)           /* unheard for so long: looked for widely as well */
+#define WITH_S    (2 * 3600)            /* heard within that: follows its own signal, moved by no other */
+#define WITH_PPM  1.5                   /* a crystal of ours moves no further: nothing to move the others by */
 #define OF_LAST   4                     /* two maybes in so many cycles are heard … */
 #define SAME_HZ   1.5                   /* … at one frequency                       */
 /* the file */
@@ -467,10 +469,33 @@ static void promote(SkimHdNcdxf *h, guint k, guint b, gint64 key) {
   h->dirty[key % RECENT] = TRUE;
 }
 
+/* Beacon b moved by so much (ppm): most of it is our own crystal, warmer or colder,
+ * so those not heard now moved with it — each of those that are heard tells its
+ * part, and the parts add up to how far they went together. */
+static void move_others(SkimHdNcdxf *h, guint b, double by, double was, gint64 utc) {
+  guint m = 1;
+  if (fabs(by) > WITH_PPM) { return; }
+  for (guint pass = 0; pass < 2; pass++) {
+    for (guint i = 0; i < SKIM_NCDXF_N; i++) {
+      Beacon *o = &h->bc[i];
+      if (i == b || !o->known) { continue; }
+      const gboolean now = utc - o->last <= WITH_S && fabs(o->clock - h->clock_ppm) < SAME_PPM;
+      if (pass == 0) { m += now; }
+      else if (!now && fabs(o->clock - was) < SAME_PPM) {
+        o->raw += by / m;
+        o->clock = h->clock_ppm;
+      }
+    }
+  }
+}
+
 static void learn(SkimHdNcdxf *h, guint b, double raw, double late, gint64 utc, double part) {
   Beacon *c = &h->bc[b];
-  c->raw = c->known && part < 1 && fabs(raw - c->raw) < NEAR_MAX ? c->raw + part * (raw - c->raw) : raw;
+  const double old = c->raw, was = c->clock;
+  const gboolean other = fabs(was - h->clock_ppm) >= SAME_PPM;
+  c->raw = c->known && part < 1 && !other && fabs(raw - old) < NEAR_MAX ? old + part * (raw - old) : raw;
   c->clock = h->clock_ppm;
+  if (c->known) { move_others(h, b, c->raw - old, was, utc); }
   c->known = TRUE;
   c->last = MAX(c->last, utc);
   c->n++;
