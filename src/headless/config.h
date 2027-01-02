@@ -437,6 +437,7 @@ typedef struct {
    * station's own call kept, the page's header says so to the LAN and the
    * manager — on by default; calls NULL = [feed] call's base; groups NULL =
    * none (2026-12-24) */
+  gboolean         ncdxf_on;            /* [ncdxf] enabled: the beacons (ncdxf.h)    */
   gboolean         inbox_on;
   char           **inbox_calls;       /* calls, @GROUPs, #NAMEs (inbox.h)     */
   char           **inbox_groups;      /* @GROUPs, #NAMEs beside the calls     */

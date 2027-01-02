@@ -101,6 +101,7 @@
 #include "headless/jtty.h"
 #include "headless/ohf.h"
 #include "headless/ntpd.h"
+#include "headless/ncdxf.h"
 #include "headless/timesig.h"
 #include "headless/voacap.h"
 #include "headless/pskreporter.h"
@@ -217,6 +218,7 @@ typedef struct {
   GThread      *digi_t;
   volatile gint digi_queued;
   volatile gint digi_dropped;  /* frames, since the start (wraps: deltas as guint) */
+  gboolean      ncdxf_gap;     /* the beacons got no samples since their last (the source's thread) */
   guint         digi_drop_prev;     /* main loop: at the last minute's end    */
   guint64       digi_frames_prev;   /* … the band's frames then               */
   volatile gint sched_off;     /* its schedule has it off (or every mode it
@@ -418,6 +420,7 @@ typedef struct {
   SkimHdJtty *jtty;            /* JTTY decoded beside (a band's jtty); NULL = off */
   SkimHdOhf  *ohf;             /* OHF decoded beside (a band's ohf); NULL = off */
   SkimHdTimesig *timesig;      /* the time signals (a band's time); NULL = off */
+  SkimHdNcdxf   *ncdxf;        /* the NCDXF beacons ([ncdxf]); NULL = off, or no band holds one */
   SkimHdNtpd    *ntpd;         /* [ntp]: their averaged clock for the LAN; NULL = off */
   SkimHdVoacap *voacap;        /* [voacap]: the propagation prediction; NULL = off */
   SkimHdProp   *prop;          /* each band's conditions by its own history (prop.h) */
@@ -711,11 +714,12 @@ static void phase_band_iq(Hd *h, Band *b, const float *a, const float *bb, guint
  * DIGI_BEHIND_S behind drops the block and counts it — the decoders see a
  * gap there, as for IQ lost on the wire. */
 #define DIGI_BEHIND_S 2.0
-enum { DIGI_WSPR = 1, DIGI_FT8 = 2, DIGI_JS8 = 4, DIGI_JTTY = 8, DIGI_OHF = 16, DIGI_TIME = 32 };
+enum { DIGI_WSPR = 1, DIGI_FT8 = 2, DIGI_JS8 = 4, DIGI_JTTY = 8, DIGI_OHF = 16, DIGI_TIME = 32, DIGI_NCDXF = 64 };
 typedef struct {
   guint   n, what;          /* frames; DIGI_* the band's modes want it       */
   gboolean div;             /* … then antenna A's and B's own (FT8/FT4 and
                              * JS8 on both antennas: ft8.h, js8.h)           */
+  gboolean after_gap;       /* DIGI_NCDXF: samples were left out before it   */
   gint64  t_us;             /* its arrival, real time                        */
   gint64  raw_us;           /* … and by the clock nobody sets nor slews (timesig.h) */
   float   iq[];             /* 2n; div: 6n                                   */
@@ -770,6 +774,11 @@ static gpointer digi_thread(gpointer data) {
       const float *ia = d->div ? d->iq + 2 * (gsize)d->n : d->iq, *ib = d->div ? d->iq + 4 * (gsize)d->n : NULL;
       skim_hd_timesig_push2_mono(h->timesig, a->i, ia, ib, d->n, d->t_us, d->raw_us);
     }
+    if (d->what & DIGI_NCDXF) {                 /* both antennas: it puts them together by itself */
+      const float *ia = d->div ? d->iq + 2 * (gsize)d->n : d->iq, *ib = d->div ? d->iq + 4 * (gsize)d->n : NULL;
+      if (d->after_gap) { skim_hd_ncdxf_break(h->ncdxf, a->i); }
+      skim_hd_ncdxf_push(h->ncdxf, a->i, ia, ib, d->n, d->t_us);
+    }
     g_atomic_int_add(&b->digi_queued, -(gint)d->n);
     g_free(d);
   }
@@ -793,6 +802,7 @@ static void digi_push(Hd *h, guint i, const float *iq, guint n, double rate, gui
   }
   if ((double)g_atomic_int_get(&b->digi_queued) + n > DIGI_BEHIND_S * rate) {
     g_atomic_int_add(&b->digi_dropped, (gint)n);   /* behind: dropped, counted */
+    b->ncdxf_gap = TRUE;
     return;
   }
   const gboolean div = ant_a && ant_b;
@@ -800,6 +810,8 @@ static void digi_push(Hd *h, guint i, const float *iq, guint n, double rate, gui
   d->n = n;
   d->what = what;
   d->div = div;
+  d->after_gap = b->ncdxf_gap;
+  if (what & DIGI_NCDXF) { b->ncdxf_gap = FALSE; }
   d->t_us = g_get_real_time();
   d->raw_us = what & DIGI_TIME ? skim_timesig_raw_us() : 0;
   memcpy(d->iq, iq, 2 * (gsize)n * sizeof(float));
@@ -851,6 +863,14 @@ static void rx_iq2_cb(guint i, const float *iq, const float *iq_b, guint n, doub
     if (h->ohf && !shed && skim_hd_ohf_band_used(h->ohf, i)) { what |= DIGI_OHF; }
     if (h->timesig && !shed && skim_hd_timesig_band_used(h->timesig, i)) { what |= DIGI_TIME; }
   }
+  /* the station's PTT: the block takes it as it came in — the pipeline's
+   * engine thread may be seconds behind, a worker's link more */
+  const gboolean tx = g_atomic_int_get(&h->ptt_tx) || g_atomic_int_get(&b->ptt_hub);
+  /* the NCDXF beacons: a worker's band too (its IQ is here as well), and not
+   * while the station transmits */
+  const gboolean ncdxf = h->ncdxf && skim_hd_ncdxf_band_used(h->ncdxf, i);
+  const gboolean beacons = ncdxf && !off && !shed && !tx;
+  if (ncdxf && !beacons) { b->ncdxf_gap = TRUE; }
   /* what the band's own IQ is: a phased band's two combinations, each made
    * only while something takes it — the digital modes' decoders, a viewer
    * of the waterfall (who may ask for one antenna alone instead: the
@@ -867,19 +887,16 @@ static void rx_iq2_cb(guint i, const float *iq, const float *iq_b, guint n, doub
     skim_hd_waterfall_push(h->wf, i, iq, n, rate, centre);   /* nothing unless watched */
   }
   if (off) { return; }
-  if (what) {
+  if (what || beacons) {
     /* FT8/FT4 and JS8 on both antennas ([phase] digital), WSPR and JTTY
      * ([phase] merged_wspr, merged_jtty, merged_ohf): each antenna's own beside the
      * combination — not while B is missing (the combination is A then); the
-     * time signals always, they take nothing else */
-    const gboolean div = iq_b && (((what & DIGI_FT8) && b->ft8_div) || ((what & DIGI_JS8) && b->js8_div) ||
+     * time signals and the NCDXF beacons always, they take nothing else */
+    const gboolean div = iq_b && (beacons || ((what & DIGI_FT8) && b->ft8_div) || ((what & DIGI_JS8) && b->js8_div) ||
                                   ((what & DIGI_WSPR) && b->wspr_div) || ((what & DIGI_JTTY) && b->jtty_div) ||
                                   ((what & DIGI_OHF) && b->ohf_div) || (what & DIGI_TIME));
-    digi_push(h, i, digi_iq, n, rate, what, div ? iq : NULL, div ? iq_b : NULL);
+    digi_push(h, i, digi_iq, n, rate, what | (beacons ? DIGI_NCDXF : 0), div ? iq : NULL, div ? iq_b : NULL);
   }
-  /* the station's PTT: the block takes it as it came in — the pipeline's
-   * engine thread may be seconds behind, a worker's link more */
-  const gboolean tx = g_atomic_int_get(&h->ptt_tx) || g_atomic_int_get(&b->ptt_hub);
   if (b->worker) {                             /* decoded on another PC — a */
     if (h->hub) { skim_hd_hub_push(h->hub, i, iq, iq_b, n, rate, centre, tx); }   /* phased band's
                                                   * A and B: phased there */
@@ -2514,7 +2531,9 @@ static void status_build(Hd *h, gboolean print) {
   double nla = 0, nlo = 0;                    /* the time stations had here, decoded or not: MSF or WWVB */
   const gboolean npos = map_centre(h->cfg.locator, TRUE, &nla, &nlo);
   char *near = skim_timesig_near_json(npos, nla, nlo);
-  g_string_append_printf(json, ",\"timesig\":%s,\"time_near\":%s,\"ntp\":%s", tsj, near, ntj);
+  char *ncj = skim_hd_ncdxf_status_json(h->ncdxf);
+  g_string_append_printf(json, ",\"timesig\":%s,\"time_near\":%s,\"ntp\":%s,\"ncdxf\":%s", tsj, near, ntj, ncj);
+  g_free(ncj);
   g_free(near);
   g_free(tsj);
   g_free(ntj);
@@ -3930,6 +3949,10 @@ static gboolean tick(gpointer data) {
   if (h->timesig) {                                /* what the receivers are tuned with; the minutes to the disk */
     skim_hd_timesig_set_ppm(h->timesig, h->src_st.ppm);
     skim_hd_timesig_tick(h->timesig, g_get_real_time());
+  }
+  if (h->ncdxf) {
+    skim_hd_ncdxf_set_ppm(h->ncdxf, h->src_st.ppm);
+    skim_hd_ncdxf_tick(h->ncdxf, g_get_real_time());
   }
   share_tick(h);
   join_tick(h);
@@ -7311,6 +7334,42 @@ static char *web_prop(GHashTable *q, SkimHdWebWho who, guint *st, const char **t
   return j;
 }
 
+/* GET /api/ncdxf?t0=<unix s>&step=<s>&n=<buckets>[&band=20m][&call=OH2B]
+ * (ncdxf.h): the beacons of a band over those buckets — stats.json's, so the
+ * charts stand over one another —, and one beacon on every band. What was
+ * heard on the air; of the station's place the distances in hundreds of km. */
+static char *web_ncdxf(GHashTable *q, SkimHdWebWho who, guint *st, const char **type, gpointer user) {
+  (void)who; (void)st; (void)type;
+  Hd *h = user;
+  if (!h->ncdxf) { return skim_hd_ncdxf_json(NULL, NULL, NULL, 0, 0, 0); }
+  const char *t = q ? g_hash_table_lookup(q, "t0") : NULL, *s = q ? g_hash_table_lookup(q, "step") : NULL;
+  const char *n = q ? g_hash_table_lookup(q, "n") : NULL, *band = q ? g_hash_table_lookup(q, "band") : NULL;
+  const char *call = q ? g_hash_table_lookup(q, "call") : NULL;
+  const gint64 now = g_get_real_time() / G_USEC_PER_SEC, old = now - G_GINT64_CONSTANT(800) * 86400;
+  const gint64 t0 = t ? CLAMP(g_ascii_strtoll(t, NULL, 10), old, now) : now - 86400;
+  const guint step = s ? (guint)CLAMP(g_ascii_strtoll(s, NULL, 10), 60, 31 * 86400) : 720;
+  const guint nb = n ? (guint)CLAMP(g_ascii_strtoll(n, NULL, 10), 1, SKIM_NCDXF_MAX_BUCKETS) : 120;
+  /* the same question within 20 s gets the same answer (as stats.json's) */
+  static struct { char *key, *body; gint64 at; } keep[8];
+  static guint next;
+  const gint64 mono = g_get_monotonic_time();
+  const int b = skim_ncdxf_find(call);
+  char *key = g_strdup_printf("%.8s|%d|%" G_GINT64_FORMAT "|%u|%u", band ? band : "", b, t0, step, nb);
+  for (guint i = 0; i < G_N_ELEMENTS(keep); i++) {
+    if (keep[i].key && !strcmp(keep[i].key, key) && mono - keep[i].at < 20 * G_USEC_PER_SEC) {
+      g_free(key);
+      return g_strdup(keep[i].body);
+    }
+  }
+  const guint i = next++ % G_N_ELEMENTS(keep);
+  g_free(keep[i].key);
+  g_free(keep[i].body);
+  keep[i].key = key;
+  keep[i].at = mono;
+  keep[i].body = skim_hd_ncdxf_json(h->ncdxf, band, call, t0, step, nb);
+  return g_strdup(keep[i].body);
+}
+
 /* GET /api/voacap (voacap.h): ?band=20m&hour=19 the map's layer, ?p=ZD7 a
  * DXCC's day (either with &path=sp|lp&size=s|m|b); else the status. Nothing of this station's place in it but
  * what the prediction itself is. */
@@ -9717,6 +9776,29 @@ int main(int argc, char **argv) {
     g_string_free(in, TRUE);
     g_string_free(out, TRUE);
   }
+  if (c->ncdxf_on && c->source != SKIM_HD_SOURCE_HUB) {     /* a worker's bands: measured at its hub */
+    double centres[SKIM_HD_MAX_BANDS], rates[SKIM_HD_MAX_BANDS], path[SKIM_HD_MAX_BANDS];
+    const SkimTsPath kind = c->source == SKIM_HD_SOURCE_MOCK ? SKIM_TS_PATH_NONE : c->rp_skrs ? SKIM_TS_PATH_SKRS : SKIM_TS_PATH_P1;
+    for (guint i = 0; i < h->nb; i++) {
+      centres[i] = h->band[i].centre_hz;
+      rates[i] = c->band[i].rate;
+      path[i] = skim_timesig_path_us(kind, rates[i], NULL);
+    }
+    char *ndir = g_build_filename(g_get_user_state_dir(), "ionospotter", NULL);
+    const char *url = g_getenv("SKIM_NCDXF_URL");      /* a gate's stand-in; the test signal asks nobody else */
+    if (!url && c->source != SKIM_HD_SOURCE_MOCK) { url = SKIM_NCDXF_STATUS_URL; }
+    SkimHdNcdxfConfig nc = { .dir = ndir, .clock_ppm = c->host_ppm[0], .path_us = path, .status_url = url };
+    nc.have_pos = map_centre(c->locator, FALSE, &nc.lat, &nc.lon);
+    h->ncdxf = skim_hd_ncdxf_new(&nc, h->nb, names, centres, rates);
+    g_free(ndir);
+    GString *on = g_string_new(NULL);
+    for (guint i = 0; i < h->nb; i++) {
+      if (skim_hd_ncdxf_band_used(h->ncdxf, i)) { g_string_append_printf(on, "%s%s", on->len ? ", " : "", h->band[i].name); }
+    }
+    g_message(on->len ? "ncdxf: the beacons are measured on %s (Statistics \342\206\222 NCDXF beacons)"
+                      : "ncdxf: no band holds a beacon frequency (14100, 18110, 21150, 24930, 28200 kHz) at its rate%s", on->str);
+    g_string_free(on, TRUE);
+  }
   if (c->ntp_on && h->timesig && c->source != SKIM_HD_SOURCE_HUB) {   /* the test signal's time: to this computer alone */
     const SkimHdNtpdConfig nc = { .port = c->ntp_port, .this_pc = c->source == SKIM_HD_SOURCE_MOCK, .clock = ntp_clock, .user = h->timesig };
     h->ntpd = skim_hd_ntpd_new(&nc);
@@ -9785,7 +9867,7 @@ int main(int argc, char **argv) {
       .status = web_status, .stats = web_stats, .log = web_log, .config = web_config,
       .spotters = web_spotters, .spots = web_spots, .skimsrv = web_skimsrv, .wspr = web_wspr,
       .ft8 = web_ft8, .js8 = web_js8, .jtty = web_jtty, .voacap = web_voacap, .prop = web_prop, .extcmp = web_extcmp,
-      .time = web_time, .ohf = web_ohf, .ohf_saved = web_ohf_saved, .ohf_file = web_ohf_file,
+      .time = web_time, .ncdxf = web_ncdxf, .ohf = web_ohf, .ohf_saved = web_ohf_saved, .ohf_file = web_ohf_file,
       .config_post = web_config_post, .config_import = web_config_import,
       .restart = web_restart, .rollback = web_rollback,
       .deepcw = web_deepcw, .ptt = web_ptt,
@@ -10045,6 +10127,7 @@ int main(int argc, char **argv) {
   g_clear_pointer(&h->ohf, skim_hd_ohf_free);
   g_clear_pointer(&h->ntpd, skim_hd_ntpd_free);        /* it reads their clock */
   g_clear_pointer(&h->timesig, skim_hd_timesig_free);  /* writes its last minutes */
+  g_clear_pointer(&h->ncdxf, skim_hd_ncdxf_free);      /* … and its last cycle */
   g_clear_pointer(&h->inbox, skim_hd_inbox_free);     /* after JS8 and OHF: they hand it messages */
   g_clear_pointer(&h->inbox_why, g_free);
   g_clear_pointer(&h->voacap, skim_hd_voacap_free);

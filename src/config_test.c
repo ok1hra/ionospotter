@@ -1514,6 +1514,22 @@ int main(void) {
               "25 characters before the value, enabled=maybe; topic2 b/#/c, 25 characters after the second, "
               "on with neither topic", mref);
       }
+      /* [ncdxf] (ncdxf.h): on without the key; a worker's is its hub's */
+      {
+        SkimHdConfig nc = { 0 };
+        GError *ne = NULL;
+        static const char N0[] = "[bands]\n20m=14091000\n", N1[] = "[bands]\n20m=14091000\n[ncdxf]\nenabled=false\n",
+                          N2[] = "[bands]\n20m=14091000\n[ncdxf]\nenabled=maybe\n";
+        gboolean nok = skim_hd_config_parse(&nc, N0, strlen(N0), path, &ne);
+        check("[ncdxf]: on by default", nok && nc.ncdxf_on);
+        if (nok) { skim_hd_config_clear(&nc); }
+        nok = skim_hd_config_parse(&nc, N1, strlen(N1), path, &ne);
+        check("[ncdxf] enabled=false", nok && !nc.ncdxf_on);
+        if (nok) { skim_hd_config_clear(&nc); }
+        nok = skim_hd_config_parse(&nc, N2, strlen(N2), path, &ne);
+        check("[ncdxf] enabled=maybe refused", !nok && ne);
+        g_clear_error(&ne);
+      }
       /* [inbox] (inbox.h): calls, and since 2026-12-24 groups beside them */
       {
         SkimHdConfig ic = { 0 };

@@ -53,6 +53,7 @@
 #define NEAR_PPM  0.10                  /* … and this, more with every hour unheard */
 #define NEAR_HOUR 0.02
 #define NEAR_MAX  0.60
+#define SAME_PPM  0.05                  /* our clock's correction is what it was    */
 #define NEAR_DT_S 0.025
 #define LONG_KM   9000.0                /* from there on the long way round counts too */
 /* what a score and a keying say (docs/NCDXF.md "Heard, maybe, silent": measured
@@ -114,6 +115,7 @@ typedef struct {
 typedef struct {
   gboolean known;
   double   raw;                         /* its offset, ppm, with no correction of our clock */
+  double   clock;                       /* … which was corrected by so much then    */
   gint64   last;                        /* heard, unix s                            */
   guint    n;
   /* found once, not yet twice */
@@ -369,7 +371,7 @@ static void known_load(SkimHdNcdxf *h) {
   if (g_file_get_contents(p, &t, NULL, NULL)) {
     char **l = g_strsplit(t, "\n", 64);
     for (guint i = 0; l[i]; i++) {
-      char **f = g_strsplit(l[i], "\t", 5);
+      char **f = g_strsplit(l[i], "\t", 6);
       const guint n = g_strv_length(f);
       if (n >= 2 && strcmp(f[0], "lag_ms") == 0) {
         const double v = g_ascii_strtod(f[1], NULL) / 1000;
@@ -381,6 +383,7 @@ static void known_load(SkimHdNcdxf *h) {
         h->bc[b].raw = g_ascii_strtod(f[1], NULL);
         h->bc[b].last = g_ascii_strtoll(f[2], NULL, 10);
         h->bc[b].n = (guint)g_ascii_strtoull(f[3], NULL, 10);
+        h->bc[b].clock = n >= 5 ? g_ascii_strtod(f[4], NULL) : h->clock_ppm;
       }
       g_strfreev(f);
     }
@@ -392,14 +395,14 @@ static void known_load(SkimHdNcdxf *h) {
 
 static void known_save(SkimHdNcdxf *h) {         /* lock held */
   if (!h->dir || !h->known_dirty) { return; }
-  GString *s = g_string_new("# ionospotter ncdxf v1: each transmitter's offset (ppm, our clock uncorrected), heard last, how often\n");
-  char a[G_ASCII_DTOSTR_BUF_SIZE];
+  GString *s = g_string_new("# ionospotter ncdxf v1: each transmitter's offset (ppm, our clock uncorrected), heard last, how often, our clock's correction then\n");
+  char a[G_ASCII_DTOSTR_BUF_SIZE], c[G_ASCII_DTOSTR_BUF_SIZE];
   if (h->have_lag) { g_string_append_printf(s, "lag_ms\t%s\n", g_ascii_formatd(a, sizeof a, "%.1f", 1000 * h->lag)); }
   for (guint i = 0; i < SKIM_NCDXF_N; i++) {
     const Beacon *b = &h->bc[i];
     if (!b->known) { continue; }
-    g_string_append_printf(s, "%s\t%s\t%" G_GINT64_FORMAT "\t%u\n", SKIM_NCDXF_BEACON[i].call,
-                           g_ascii_formatd(a, sizeof a, "%.3f", b->raw), b->last, b->n);
+    g_string_append_printf(s, "%s\t%s\t%" G_GINT64_FORMAT "\t%u\t%s\n", SKIM_NCDXF_BEACON[i].call,
+                           g_ascii_formatd(a, sizeof a, "%.3f", b->raw), b->last, b->n, g_ascii_formatd(c, sizeof c, "%.3f", b->clock));
   }
   char *p = g_build_filename(h->dir, "ncdxf-known.tsv", NULL);
   GError *e = NULL;
@@ -428,7 +431,7 @@ static void where(const SkimHdNcdxf *h, guint b, guint k, gint64 utc, gboolean n
   } else {
     double v[SKIM_NCDXF_N];
     guint n = 0;
-    for (guint i = 0; i < SKIM_NCDXF_N; i++) { if (h->bc[i].known) { v[n++] = h->bc[i].raw; } }
+    for (guint i = 0; i < SKIM_NCDXF_N; i++) { if (h->bc[i].known && fabs(h->bc[i].clock - h->clock_ppm) < SAME_PPM) { v[n++] = h->bc[i].raw; } }
     qsort(v, n, sizeof *v, cmp_d);
     w->f0 = n >= 2 ? (v[n / 2] + h->clock_ppm) * mhz : 0;
     w->df = (n >= 2 ? WIDE2_PPM : WIDE_PPM) * mhz;
@@ -466,7 +469,8 @@ static void promote(SkimHdNcdxf *h, guint k, guint b, gint64 key) {
 
 static void learn(SkimHdNcdxf *h, guint b, double raw, double late, gint64 utc, double part) {
   Beacon *c = &h->bc[b];
-  c->raw = c->known && part < 1 ? c->raw + part * (raw - c->raw) : raw;
+  c->raw = c->known && part < 1 && fabs(raw - c->raw) < NEAR_MAX ? c->raw + part * (raw - c->raw) : raw;
+  c->clock = h->clock_ppm;
   c->known = TRUE;
   c->last = MAX(c->last, utc);
   c->n++;
@@ -489,12 +493,19 @@ static void measure(SkimHdNcdxf *h, Rx *x, gint64 utc, const SkimNcdxfSlot *s) {
   g_mutex_lock(&h->lock);
   const gboolean near = h->bc[b].known && h->have_lag;
   const gboolean afresh = !near || utc - h->bc[b].last > AFRESH_S;
-  const double clock = h->clock_ppm, t_short = h->bc[b].t_short;
+  const double clock = h->clock_ppm, t_short = h->bc[b].t_short, was = h->bc[b].clock;
   if (near) { where(h, b, k, utc, TRUE, &w); }
   g_mutex_unlock(&h->lock);
   gboolean have = FALSE;
   if (near) {
     have = skim_ncdxf_detect(x->det, s, b, &w, &o);
+    if (have && fabs(clock - was) > SAME_PPM) {
+      /* our clock is corrected otherwise than then: the same board set right
+       * (above), or another one that is right by its own correction */
+      SkimNcdxfHit p;
+      w.f0 += (was - clock) * mhz;
+      if (skim_ncdxf_detect(x->det, s, b, &w, &p) && p.score > o.score) { o = p; }
+    }
     if (have && o.score >= S_STRONG && o.match >= MAX(K_STRONG, o.rival + K_MARGIN)) { st = SKIM_NCDXF_HEARD; }
     else if (have && o.score >= S_MAYBE && o.match >= K_MAYBE) { st = SKIM_NCDXF_MAYBE; }
   }
@@ -636,6 +647,10 @@ void skim_hd_ncdxf_push(SkimHdNcdxf *h, guint b, const float *iq, const float *i
     x->out += N_OUT;
     slots(h, x);
   }
+}
+
+void skim_hd_ncdxf_break(SkimHdNcdxf *h, guint b) {
+  if (h && b < h->nb) { h->rx[b].anchored = FALSE; }
 }
 
 /* ---- the whole ------------------------------------------------------------------------- */

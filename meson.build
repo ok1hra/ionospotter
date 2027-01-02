@@ -1303,6 +1303,9 @@ headless_sources = files(
   'src/headless/source_hpsdr_p1.c', # … a Red Pitaya (HPSDR P1)
   'src/headless/source_hub.c',      # … a worker: the bands its hub passes on
   'src/headless/source_mock.c',     # … synthetic CW (the headless gate)
+  'src/headless/ncdxf.c',           # the NCDXF beacons
+  'src/headless/ncdxf_det.c',
+  'src/headless/ncdxf_synth.c',     # … as the test signal has them
   'src/headless/timesig_synth.c',   # … and the time signals as they are sent
   'src/headless/stats.c',           # the 7-day per-minute history
   'src/headless/phase_hist.c',      # what phasing gave, kept (docs/PHASING.md)

@@ -18,6 +18,8 @@
 
 G_BEGIN_DECLS
 
+#define SKIM_NCDXF_STATUS_URL "https://www.ncdxf.org/beacon/IBPStatus.csv"
+
 typedef struct {
   const char   *dir;                    /* the state dir (NULL = nothing kept)    */
   gboolean      have_pos;               /* the station's place, as anybody may    */
@@ -38,9 +40,12 @@ void     skim_hd_ncdxf_free(SkimHdNcdxf *h);      /* writes what is not yet */
 gboolean skim_hd_ncdxf_band_used(const SkimHdNcdxf *h, guint b);
 /* Receiver b's IQ (interleaved float), its last frame arrived at t_end_us (wall
  * clock): a band on two antennas gives both (iq_b NULL = one, or B missing).
- * What is not given — a pause, the station transmitting — is not measured. */
+ * What is not given — a pause, the station transmitting — is not measured.
+ * One thread a receiver. */
 void     skim_hd_ncdxf_push(SkimHdNcdxf *h, guint b, const float *iq, const float *iq_b, guint n,
                             gint64 t_end_us);
+/* Samples were left out before receiver b's next push (that thread's). */
+void     skim_hd_ncdxf_break(SkimHdNcdxf *h, guint b);
 void     skim_hd_ncdxf_set_ppm(SkimHdNcdxf *h, double clock_ppm);
 /* The main loop's, every few seconds: the finished cycles to the disk, the
  * list of the silent ones once a day. */

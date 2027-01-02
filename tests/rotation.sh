@@ -34,7 +34,7 @@ BP=$((GP + 1))                            # the P1 agent
 H1=$((GP + 2)) H2=$((GP + 3)) H3=$((GP + 4)) H4=$((GP + 5))    # the pages
 HUBP=$((GP + 6)) RBNP=$((GP + 7))
 
-export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/
+export SKIM_SCP_URL=http://127.0.0.1:9/ SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/ SKIM_NCDXF_URL=http://127.0.0.1:9/
 "$AG" serve --sim-skrf --sim-board trx-duo --bind 127.0.0.8:$AP,127.0.0.9:$AP --ctl "$T/a.sock" > "$T/a.log" 2>&1 &
 PIDS+=($!)
 "$AG" serve --sim --bind 127.0.0.6:$BP,127.0.0.7:$BP --ctl "$T/b.sock" > "$T/b.log" 2>&1 &

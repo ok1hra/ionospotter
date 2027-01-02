@@ -54,7 +54,7 @@ APID=$!
 for _ in $(seq 50); do [[ -S $T/ctl.sock ]] && break; sleep 0.1; done
 
 export SKIM_SCP_URL=http://127.0.0.1:9/
-export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
+export SKIM_EXTCMP_RBN=127.0.0.1:9 SKIM_PATT3CH_URL=http://127.0.0.1:9/ SKIM_NCDXF_URL=http://127.0.0.1:9/   # the shadows run by default: never the real RBN
 mkdir -p "$T/rec"
 cat > "$T/a.ini" <<INI
 [radio]
